@@ -81,9 +81,9 @@ cd apps/webapp && pnpm e2e
 
 Upstream template flows live in `apps/webapp/tests/e2e/specs/upstream/` and are tagged `@upstream`. They cover core auth/navigation flows (home, login, anonymous auth, app dashboard, unauthorized access, profile) and admin flows (`/app/system-admin`, `/app/admin/users`, `/app/system-admin/google-auth`) and form the regression baseline for the upcoming base UI migration.
 
-### Pre-Push Hook
+### Local gates and CI
 
-The `.husky/pre-push` hook runs `pnpm run test` → `pnpm run typecheck` and runs the destination-filtered E2E suite only for direct pushes to `master`. Pull requests targeting `master` run the full suite through `.github/workflows/e2e.yml`. Because e2e includes admin specs, the configured non-production Convex deployment must have `E2E_SEEDING_ENABLED` set — see [apps/webapp/tests/e2e/README.md](../../apps/webapp/tests/e2e/README.md#e2e-admin-seeding) for the mandatory setup.
+See [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities. Pull requests targeting `master` run the repository-owned E2E suite through `.github/workflows/e2e.yml`. CI starts an ephemeral Convex backend and enables E2E seeding automatically. For manual runs of admin specs, enable `E2E_SEEDING_ENABLED` on the configured non-production Convex deployment — see [E2E admin seeding](../../apps/webapp/tests/e2e/README.md#e2e-admin-seeding).
 
 ### Policy
 

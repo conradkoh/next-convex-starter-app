@@ -12,16 +12,18 @@ pnpm e2e
 cd apps/webapp && pnpm e2e
 ```
 
-E2E is also wired into the git **pre-push** hook (alongside `test` and `typecheck`) for direct pushes to `master`. Pull requests targeting `master` select the repository-owned suite in GitHub Actions. CI starts an ephemeral open-source Convex backend, deploys the backend functions, and enables E2E seeding before running Playwright.
+See [Local gates](../../../../AGENTS.md#local-gates) for hook and CI responsibilities. Pull requests targeting `master` select the repository-owned suite in GitHub Actions. CI starts an ephemeral open-source Convex backend, deploys the backend functions, and enables E2E seeding before running Playwright.
 
-## Pre-Push Suite Selection
+## CI Suite Selection
 
-When a pushed ref targets `master`, the pre-push hook invokes `scripts/run-pre-push-e2e.ts`, which runs a single Playwright invocation filtered by tag:
+The `Discover selected E2E suite` shell step in `.github/workflows/e2e.yml` uses `github.repository` to select the suite:
 
-- **Template destination** (`conradkoh/next-convex-starter-app` on `github.com`) → `@upstream` specs
-- **Fork or non-template destination** → `@downstream` specs only
+- **Template repository** (`conradkoh/next-convex-starter-app`) → `@upstream` specs
+- **Fork or downstream repository** → `@downstream` specs
 
-Pushes to other branches skip the local pre-push E2E run. For pull requests targeting `master`, GitHub Actions uses `github.repository` to run `@upstream` in the template repository and `@downstream` in forks or downstream repositories. `pnpm e2e` remains available for explicit full-suite compatibility checks on every checkout.
+If the selected suite has no specs, CI skips E2E infrastructure and execution. Add fork-specific specs under `specs/downstream/` when those flows need coverage.
+
+`pnpm e2e` remains available for explicit full-suite compatibility checks on every checkout.
 
 Convenience scripts (values match `support/tags.ts`):
 
@@ -29,10 +31,6 @@ Convenience scripts (values match `support/tags.ts`):
 cd apps/webapp && pnpm e2e:upstream
 cd apps/webapp && pnpm e2e:downstream
 ```
-
-Forks with no `@downstream` specs will fail pre-push until they add at least one spec under `specs/downstream/`. Zero matching tests is a Playwright error, not a silent pass.
-
-Behavior is locked by `scripts/resolve-e2e-suite.spec.ts`, `scripts/run-pre-push-e2e.spec.ts`, and `scripts/template-repo.spec.ts`.
 
 ## Prerequisites
 
