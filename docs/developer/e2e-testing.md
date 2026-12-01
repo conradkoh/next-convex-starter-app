@@ -31,7 +31,7 @@ Filter by tag: `--grep @upstream`, `--grep @markdown`, etc.
 
 ## When E2E runs
 
-See [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities.
+E2E runs in CI on pull requests to `master`; no local hook runs it — see [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities.
 
 Repository-aware suite selection keeps CI focused on the owning repository's tests:
 

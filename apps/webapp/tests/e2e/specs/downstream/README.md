@@ -2,7 +2,7 @@
 
 Add fork-specific UI tests here. Do **not** modify `specs/upstream/` unless contributing back to the template.
 
-Pre-push on fork remotes runs only `@downstream` specs; at least one downstream spec is required before the first push (zero matches fails).
+E2E runs in CI on pull requests to `master` — see [Local gates](../../../../../../AGENTS.md#local-gates) and [End-to-End (E2E) Tests](../../README.md#ci-suite-selection). Forks with no `@downstream` specs get a CI skip.
 
 ## Conventions
 
