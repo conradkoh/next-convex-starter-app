@@ -26,6 +26,18 @@ function tryGit(command: string): string | null {
   }
 }
 
+// Expected-negative ref and file-existence probes must not leak git diagnostics.
+function probeGit(command: string): string | null {
+  try {
+    return execSync(`git ${command}`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
 function hasAcknowledgement(): boolean {
   if (process.argv.includes(ACK_CLI_FLAG)) {
     return true;
@@ -56,7 +68,7 @@ function isDerivedFromTemplate(): boolean {
 
 function resolveUpstreamRef(): string | null {
   const candidates = ['upstream/master', 'upstream/main', 'upstream/HEAD'];
-  const found = candidates.find((candidate) => tryGit(`rev-parse --verify ${candidate}`));
+  const found = candidates.find((candidate) => probeGit(`rev-parse --verify ${candidate}`));
   if (found) {
     return found;
   }
@@ -67,11 +79,11 @@ function resolveUpstreamRef(): string | null {
   }
 
   const remoteRef = symbolicRef.replace('refs/remotes/', '');
-  return tryGit(`rev-parse --verify ${remoteRef}`) ? remoteRef : null;
+  return probeGit(`rev-parse --verify ${remoteRef}`) ? remoteRef : null;
 }
 
 function fileExistsInUpstream(upstreamRef: string, filePath: string): boolean {
-  return tryGit(`cat-file -e ${upstreamRef}:${filePath}`) !== null;
+  return probeGit(`cat-file -e ${upstreamRef}:${filePath}`) !== null;
 }
 
 function isUpstreamTrackedFile(upstreamRef: string, filePath: string): boolean {
