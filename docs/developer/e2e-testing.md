@@ -31,16 +31,16 @@ Filter by tag: `--grep @upstream`, `--grep @markdown`, etc.
 
 ## When E2E runs
 
-E2E is owned by CI, not the local pre-push hook. `.husky/pre-push` runs only `pnpm run typecheck`; no test or E2E command executes locally on push. Direct pushes to `master` no longer run a local E2E gate.
+E2E runs in CI on pull requests to `master`; no local hook runs it — see [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities.
 
 Repository-aware suite selection keeps CI focused on the owning repository's tests:
 
 - Template repository pull requests → `@upstream` suite
-- Fork or non-template destination → `@downstream` suite
+- Fork or downstream repository pull requests → `@downstream` suite
 
-Pull requests targeting `master` use `github.repository` in `.github/workflows/e2e.yml` to select the same ownership boundary: the template repository runs `@upstream`, while forks and downstream repositories run `@downstream`. Tag constants are imported from `apps/webapp/tests/e2e/support/tags.ts`, and `scripts/resolve-e2e-suite.ts` (using `isTemplateRemote` from `scripts/template-repo.ts`) resolves the suite for the CI workflow. CI starts the open-source Convex backend in an ephemeral Docker container, deploys this repository's backend functions to it, and enables E2E seeding there. No hosted Convex URL or repository secret is required.
+Pull requests targeting `master` use the `Discover selected E2E suite` shell step in `.github/workflows/e2e.yml` to compare `github.repository` with `conradkoh/next-convex-starter-app`: the template repository runs `@upstream`, while forks and downstream repositories run `@downstream`. Specs use tag constants from `apps/webapp/tests/e2e/support/tags.ts`. CI starts the open-source Convex backend in an ephemeral Docker container, deploys this repository's backend functions to it, and enables E2E seeding there. No hosted Convex URL or repository secret is required.
 
-If Playwright finds zero matching tests for a selected suite (e.g. a fork with no `@downstream` specs yet), the CI run is an intentional skip rather than a failure — add at least one downstream spec in `specs/downstream/` when a fork's flows need coverage. The workflow implementation for this skip behavior lands in a subsequent slice.
+If Playwright finds zero matching tests for a selected suite (e.g. a fork with no `@downstream` specs yet), the CI run is an intentional skip rather than a failure — add at least one downstream spec in `specs/downstream/` when a fork's flows need coverage.
 
 `pnpm e2e` remains the explicit full, unfiltered suite for manual compatibility checks on any checkout.
 

@@ -177,6 +177,18 @@ pnpm migrate
 - Exits non-zero when a migration fails.
 - Idempotent — safe to re-run.
 
+### Local gates
+
+| Gate                                                                                    | Runs                                                                                                                                            |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commit — `.husky/pre-commit`                                                            | Upstream modification guard; Convex codegen and staging generated bindings; `lint-staged`; local `fallow audit` when Fallow is installed.       |
+| Push — `.husky/pre-push`                                                                | `pnpm run typecheck` on every push.                                                                                                             |
+| Pull request to `master` — `.github/workflows/ci.yml`                                   | Lint, typecheck, all workspace test suites (`pnpm test`), and script tests (`pnpm test:scripts`).                                               |
+| Pull request to `master` — `.github/workflows/e2e.yml`                                  | Repository-owned E2E suite: `@upstream` in the template repository, `@downstream` in forks; skips execution if the selected suite has no specs. |
+| Matching-path push to `master` or manual dispatch — `.github/workflows/deploy-prod.yml` | Workspace and script tests when present, before backend deployment. Push paths include `scripts/**` and exclude docs-only changes.              |
+
+Tests and E2E run in CI; neither local hook runs them. See [E2E testing conventions](docs/developer/e2e-testing.md) for suite ownership and manual commands.
+
 ### Testing
 
 ```bash
@@ -187,7 +199,7 @@ pnpm test
 pnpm test:watch
 ```
 
-For Playwright commands, upstream/downstream spec ownership, and pre-push suite selection by push destination, see [E2E testing conventions](docs/developer/e2e-testing.md).
+For Playwright commands and upstream/downstream spec ownership, see [E2E testing conventions](docs/developer/e2e-testing.md). For hook and CI responsibilities, see [Local gates](#local-gates).
 
 ### Type Checking & Linting
 

@@ -9,6 +9,7 @@ on:
       - 'apps/webapp/**'
       - 'packages/shared/**'
       - 'services/backend/**'
+      - 'scripts/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
