@@ -15,4 +15,4 @@ Application-specific (non-framework) documentation.
 
 ## Billing
 
-- **Guide:** [Polar.sh subscription payments](../developer/polar-payments.md) — opt-in, off by default; admin setup, webhook and recovery.
+- **Guide:** [Payments guide: Stripe and Polar](../developer/polar-payments.md) — opt-in, off by default; admin setup, provider switch, webhooks and recovery.
