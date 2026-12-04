@@ -4,10 +4,13 @@ import { api } from '@workspace/backend/convex/_generated/api';
 import { useQueries } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { useSessionId } from 'convex-helpers/react/sessions';
+import { useMemo } from 'react';
 
 import { toClientError } from '@/lib/errors';
 import { usePaymentsAvailable } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
+
+const NO_QUERIES = {} as const;
 
 export type CurrentSubscription = NonNullable<
   FunctionReturnType<typeof api.payments.getCurrentSubscription>
@@ -26,11 +29,14 @@ export function useCurrentSubscription(): CurrentSubscriptionState {
     authState?.state === 'authenticated' &&
     authState.user.type === 'full' &&
     sessionId !== undefined;
-  const results = useQueries(
-    shouldQuery
-      ? { current: { query: api.payments.getCurrentSubscription, args: { sessionId } } }
-      : {}
+  const queries = useMemo(
+    () =>
+      shouldQuery
+        ? { current: { query: api.payments.getCurrentSubscription, args: { sessionId } } }
+        : NO_QUERIES,
+    [shouldQuery, sessionId]
   );
+  const results = useQueries(queries);
   if (available === false) return { status: 'unavailable' };
   if (available === null || authState === undefined) return { status: 'loading' };
   if (!shouldQuery) return { status: 'ready', subscription: null };
