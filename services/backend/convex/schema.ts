@@ -1,6 +1,14 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+import {
+  paymentPlanKey,
+  paymentProductIds,
+  paymentScopeFields,
+  polarStatus,
+  subscriptionStatus,
+} from '../modules/payments/config';
+
 /**
  * Database schema definition for the application.
  * Defines all tables, their fields, and indexes for optimal querying.
@@ -241,6 +249,83 @@ export default defineSchema({
     configuredBy: v.id('users'), // User who configured this (must be system_admin)
     configuredAt: v.number(), // When this configuration was created/updated
   }).index('by_type', ['type']),
+
+  /**
+   * Polar payment provider configuration. A singleton row per deployment, selected by `by_provider`.
+   * Holds the scope, credentials, and catalog product IDs. `enabled` is the only activation switch.
+   * Timestamps are epoch milliseconds. `revision` starts at 1 and increases on each real change.
+   */
+  payment_providerConfigs: defineTable({
+    ...paymentScopeFields,
+    appOrigin: v.string(),
+    accessToken: v.string(),
+    webhookSecret: v.string(),
+    productIds: paymentProductIds,
+    enabled: v.boolean(),
+    configuredBy: v.id('users'),
+    configuredAt: v.number(),
+    revision: v.number(),
+  }).index('by_provider', ['provider']),
+
+  /**
+   * Polar subscriptions, scoped to provider, environment, and organization.
+   * Each row is the reconciled projection of one provider subscription for one local user.
+   * Timestamps are epoch milliseconds.
+   */
+  payment_subscriptions: defineTable({
+    ...paymentScopeFields,
+    userId: v.id('users'),
+    subscriptionId: v.string(),
+    productId: v.string(),
+    planKey: paymentPlanKey,
+    customerId: v.string(),
+    providerStatus: polarStatus,
+    status: subscriptionStatus,
+    currentPeriodEnd: v.number(),
+    endedAt: v.union(v.number(), v.null()),
+    cancelAtPeriodEnd: v.boolean(),
+    revoked: v.boolean(),
+    priority: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_scope_subscription', ['provider', 'environment', 'organizationId', 'subscriptionId'])
+    .index('by_scope_customer', ['provider', 'environment', 'organizationId', 'customerId'])
+    .index('by_scope_user_priority', [
+      'provider',
+      'environment',
+      'organizationId',
+      'userId',
+      'priority',
+      'createdAt',
+      'subscriptionId',
+    ]),
+
+  /**
+   * Compact receipts for verified Polar webhook deliveries, one per webhook ID.
+   * `cursor` exists only on accepted events. Its microsecond values order provider snapshots.
+   */
+  payment_webhookEvents: defineTable({
+    ...paymentScopeFields,
+    webhookId: v.string(),
+    outcome: v.union(v.literal('accepted'), v.literal('stale')),
+    cursor: v.optional(
+      v.object({
+        subscription: v.id('payment_subscriptions'),
+        providerRevisionUs: v.number(),
+        eventUs: v.number(),
+        terminalRank: v.number(),
+      })
+    ),
+  })
+    .index('by_scope_webhook', ['provider', 'environment', 'organizationId', 'webhookId'])
+    .index('by_subscription_cursor', [
+      'cursor.subscription',
+      'cursor.providerRevisionUs',
+      'cursor.eventUs',
+      'cursor.terminalRank',
+      'webhookId',
+    ]),
 
   /**
    * Login requests for authentication provider flows (e.g., Google OAuth).
