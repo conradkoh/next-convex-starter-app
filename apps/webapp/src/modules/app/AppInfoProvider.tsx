@@ -1,6 +1,7 @@
 'use client';
 
 import { api } from '@workspace/backend/convex/_generated/api';
+import type { PaymentsDetails } from '@workspace/backend/modules/payments/config';
 import { useQuery } from 'convex/react';
 import { createContext, type ReactNode, useMemo } from 'react';
 
@@ -17,7 +18,7 @@ export interface AppInfo {
     hasClientSecret: boolean;
   };
   paymentsAvailable: boolean;
-  paymentsDetails: { status: 'disabled' | 'unconfigured' | 'enabled'; killSwitchOn: boolean };
+  paymentsDetails: PaymentsDetails;
 }
 
 /**

@@ -163,6 +163,8 @@ function PolarConfigForm() {
     conflict?: boolean;
   } | null>(null);
   const [pending, setPending] = useState(false);
+  const [togglePending, setTogglePending] = useState(false);
+  const togglePendingRef = useRef(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -318,6 +320,9 @@ function PolarConfigForm() {
     }
   };
   const handleToggle = async (enabled: boolean) => {
+    if (togglePendingRef.current) return;
+    togglePendingRef.current = true;
+    setTogglePending(true);
     setToggleError(null);
     try {
       await toggle({ enabled, expectedRevision: config?.revision ?? null });
@@ -327,6 +332,9 @@ function PolarConfigForm() {
           fallback: 'Could not update payment availability. Please try again.',
         }).message
       );
+    } finally {
+      togglePendingRef.current = false;
+      setTogglePending(false);
     }
   };
   const handleReset = async () => {
@@ -390,7 +398,7 @@ function PolarConfigForm() {
               id="payments-enabled"
               checked={config?.enabled ?? false}
               onCheckedChange={(value) => void handleToggle(value)}
-              disabled={!complete || dirty || pending}
+              disabled={!complete || dirty || pending || togglePending}
               aria-describedby="payments-enabled-help"
             />
           </div>
@@ -573,7 +581,9 @@ function PolarConfigForm() {
             <Label htmlFor="payments-webhook-url">Webhook URL</Label>
             {query?.webhookUrl ? (
               <CopyValueRow
+                id="payments-webhook-url"
                 value={query.webhookUrl}
+                copyLabel="Webhook URL"
                 isCopied={copiedKey === query.webhookUrl}
                 isFailed={failedKey === query.webhookUrl}
                 onCopy={(value) => void copy(value, value)}

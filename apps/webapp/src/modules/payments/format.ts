@@ -1,8 +1,8 @@
-import type { PaymentPlanKey } from '@workspace/backend/config/paymentPlans';
+import type { CurrentSubscription } from './useCurrentSubscription';
 
 export type PaymentsStatus = 'disabled' | 'unconfigured' | 'enabled';
-export type SubscriptionStatus =
-  'active' | 'trialing' | 'past_due' | 'canceled' | 'expired' | 'incomplete';
+export type SubscriptionStatus = CurrentSubscription['status'];
+type ProviderStatus = CurrentSubscription['providerStatus'];
 export type SubscriptionTone = 'positive' | 'caution' | 'critical' | 'neutral';
 
 export function formatPlanPrice(amountCents: number): string {
@@ -31,14 +31,6 @@ export function formatSavedAt(ms: number): string {
   }).format(ms);
 }
 
-export const STATUS_LABEL: Record<SubscriptionStatus, string> = {
-  active: 'Active',
-  trialing: 'Trialing',
-  past_due: 'Past due',
-  canceled: 'Canceled',
-  expired: 'Expired',
-  incomplete: 'Incomplete',
-};
 export const TONE_TEXT_CLASS: Record<SubscriptionTone, string> = {
   positive: 'text-emerald-700 dark:text-emerald-400',
   caution: 'text-amber-700 dark:text-amber-400',
@@ -60,30 +52,13 @@ export interface SubscriptionPresentation {
   canRestart: boolean;
 }
 
-export function describeSubscription(input: {
-  planKey: PaymentPlanKey;
-  status: SubscriptionStatus;
-  providerStatus:
-    | 'incomplete'
-    | 'incomplete_expired'
-    | 'trialing'
-    | 'active'
-    | 'past_due'
-    | 'canceled'
-    | 'unpaid'
-    | 'paused'
-    | 'trial_ended';
-  currentPeriodEnd: number;
-  endedAt: number | null;
-  cancelAtPeriodEnd: boolean;
-  canStartCheckout: boolean;
-}): SubscriptionPresentation {
+export function describeSubscription(input: CurrentSubscription): SubscriptionPresentation {
   const date = (label: SubscriptionPresentation['dateLabel'], value: number | null) => ({
     dateLabel: label,
     dateValue: value === null ? null : formatBillingDate(value),
   });
   const base = { canRestart: input.canStartCheckout };
-  if (input.providerStatus === 'paused')
+  if (isPausedProviderStatus(input.providerStatus)) {
     return {
       ...base,
       label: 'Paused',
@@ -94,67 +69,106 @@ export function describeSubscription(input: {
       ),
       note: 'This subscription is paused. Manage it in billing to resume it.',
     };
-  if (input.status === 'past_due')
-    return {
-      ...base,
-      label: 'Past due',
-      tone: 'caution',
-      ...date(
-        input.cancelAtPeriodEnd ? 'Access ends' : null,
-        input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
-      ),
-      note: 'Polar could not collect the latest payment. Update your payment method in billing to keep access.',
-    };
-  if (input.status === 'incomplete')
-    return {
-      ...base,
-      label: 'Incomplete',
-      tone: 'caution',
-      ...date(null, null),
-      note: 'Polar has not finished setting up this subscription. Manage it in billing to finish setup.',
-    };
-  if (input.status === 'expired')
-    return {
-      ...base,
-      label: 'Expired',
-      tone: 'critical',
-      ...date(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
-      note: 'This subscription has ended.',
-    };
-  if (input.status === 'canceled')
-    return {
-      ...base,
-      label: 'Canceled',
-      tone: 'neutral',
-      ...date(
-        input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
-        input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
-      ),
-      note: 'This subscription has ended.',
-    };
-  if (input.cancelAtPeriodEnd)
-    return {
-      ...base,
-      label: 'Cancels at period end',
-      tone: 'caution',
-      ...date('Access ends', input.currentPeriodEnd),
-      note: 'Your subscription will not renew. You keep access until the date shown.',
-    };
-  if (input.status === 'trialing')
-    return {
-      ...base,
-      label: 'Trialing',
-      tone: 'positive',
-      ...date('Next renewal', input.currentPeriodEnd),
-      note: 'Trial access is active until the renewal date.',
-    };
+  }
+  switch (input.status) {
+    case 'past_due':
+      return {
+        ...base,
+        label: 'Past due',
+        tone: 'caution',
+        ...date(
+          input.cancelAtPeriodEnd ? 'Access ends' : null,
+          input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
+        ),
+        note: 'Polar could not collect the latest payment. Update your payment method in billing to keep access.',
+      };
+    case 'incomplete':
+      return {
+        ...base,
+        label: 'Incomplete',
+        tone: 'caution',
+        ...date(null, null),
+        note: 'Polar has not finished setting up this subscription. Manage it in billing to finish setup.',
+      };
+    case 'expired':
+      return {
+        ...base,
+        label: 'Expired',
+        tone: 'critical',
+        ...date(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
+        note: 'This subscription has ended.',
+      };
+    case 'canceled':
+      return {
+        ...base,
+        label: 'Canceled',
+        tone: 'neutral',
+        ...date(
+          input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
+          input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
+        ),
+        note: 'This subscription has ended.',
+      };
+    case 'trialing':
+      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
+      return {
+        ...base,
+        label: 'Trialing',
+        tone: 'positive',
+        ...date('Next renewal', input.currentPeriodEnd),
+        note: 'Trial access is active until the renewal date.',
+      };
+    case 'active':
+      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
+      return {
+        ...base,
+        label: 'Active',
+        tone: 'positive',
+        ...date('Next renewal', input.currentPeriodEnd),
+        note: null,
+      };
+    default:
+      return assertNever(input.status);
+  }
+}
+
+function cancellationPresentation(
+  input: CurrentSubscription,
+  base: { canRestart: boolean },
+  date: (
+    label: SubscriptionPresentation['dateLabel'],
+    value: number | null
+  ) => Pick<SubscriptionPresentation, 'dateLabel' | 'dateValue'>
+): SubscriptionPresentation {
   return {
     ...base,
-    label: 'Active',
-    tone: 'positive',
-    ...date('Next renewal', input.currentPeriodEnd),
-    note: null,
+    label: 'Cancels at period end',
+    tone: 'caution',
+    ...date('Access ends', input.currentPeriodEnd),
+    note: 'Your subscription will not renew. You keep access until the date shown.',
   };
+}
+
+function isPausedProviderStatus(status: ProviderStatus): boolean {
+  switch (status) {
+    case 'incomplete':
+    case 'incomplete_expired':
+    case 'trialing':
+    case 'active':
+    case 'past_due':
+    case 'canceled':
+    case 'unpaid':
+    case 'trial_ended':
+      return false;
+    case 'paused':
+      return true;
+    default:
+      return assertNever(status);
+  }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled payment status: ${String(value)}`);
 }
 
 export const PAYMENTS_STATUS_LABEL: Record<PaymentsStatus, string> = {
