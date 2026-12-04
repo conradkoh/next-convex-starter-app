@@ -171,6 +171,24 @@ function stubPolarFetch(
   );
 }
 
+/** Rejects one provider request when its supplied deadline signal aborts. */
+function stubTimeoutFetch() {
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+  stubPolarFetch(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Provider request timed out.', 'TimeoutError')),
+          { once: true }
+        );
+        controller.abort();
+      })
+  );
+  return timeout;
+}
+
 /** Returns the recorded provider call at an index. Fails the test when no call exists there. */
 function callAt(index: number): Call {
   const call = calls[index];
@@ -636,6 +654,20 @@ const CHECKOUT_FAILURES: {
 ];
 
 describe('createCheckout provider failures', () => {
+  test('request timeout maps to provider_unavailable without retry', async () => {
+    const { sessionId } = await seedReadyUser();
+    const timeout = stubTimeoutFetch();
+
+    await expect(
+      t.action(api.payments.createCheckout, { sessionId, planKey: 'basic' })
+    ).rejects.toMatchObject({
+      data: { code: 'INTERNAL_ERROR', details: { reason: 'provider_unavailable' } },
+    });
+
+    expect(timeout).toHaveBeenCalledWith(8_000);
+    expect(calls).toHaveLength(1);
+  }, 1_500);
+
   test.each(CHECKOUT_FAILURES)('provider $name maps to a safe error', async ({ route, data }) => {
     const { sessionId } = await seedReadyUser();
     stubPolarFetch(route);
@@ -711,6 +743,21 @@ describe('createCheckout provider failures', () => {
 // ─── Portal ──────────────────────────────────────────────────────────────────
 
 describe('createCustomerSession', () => {
+  test('request timeout maps to provider_unavailable without retry', async () => {
+    const { sessionId, userId } = await seedReadyUser();
+    await seedSubscriptionRow(userId);
+    const timeout = stubTimeoutFetch();
+
+    await expect(t.action(api.payments.createCustomerSession, { sessionId })).rejects.toMatchObject(
+      {
+        data: { code: 'INTERNAL_ERROR', details: { reason: 'provider_unavailable' } },
+      }
+    );
+
+    expect(timeout).toHaveBeenCalledWith(8_000);
+    expect(calls).toHaveLength(1);
+  }, 1_500);
+
   test('opens the portal for the owned customer and returns only the URL', async () => {
     const { sessionId, userId } = await seedReadyUser();
     await seedSubscriptionRow(userId, {

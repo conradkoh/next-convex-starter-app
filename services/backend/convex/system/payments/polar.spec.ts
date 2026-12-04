@@ -1465,6 +1465,40 @@ describe('provider Test', () => {
     expect(unexpectedRequests).toEqual([orgUrl()]);
     expectNoSecrets(result, [FIXTURE_ACCESS_TOKEN, FIXTURE_WEBHOOK_SECRET]);
   });
+
+  test('request timeout returns the static connectivity issue without retry', async () => {
+    openDeployment();
+    const { sessionId } = await seedFullSession(t, 'system_admin');
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push(String(input));
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Provider request timed out.', 'TimeoutError')),
+            { once: true }
+          );
+          controller.abort();
+        });
+      })
+    );
+
+    const result = await t.action(api.system.payments.polar.testConfig, {
+      sessionId,
+      ...makeConfigForm(),
+    });
+
+    expect(timeout).toHaveBeenCalledWith(8_000);
+    expect(requests).toEqual([orgUrl()]);
+    expect(result).toMatchObject({
+      success: false,
+      details: { issues: [ORGANIZATION_CONNECTIVITY_ISSUE] },
+    });
+  }, 1_500);
 });
 
 // ─── Named public API flow ──────────────────────────────────────────────────
