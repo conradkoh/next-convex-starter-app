@@ -28,6 +28,10 @@ const WEBHOOK_URL = 'https://happy-otter-123.convex.site/webhooks/polar';
 
 const PLAN_KEYS = ['basic', 'pro', 'business'] as const;
 
+/** Organization connectivity issue. Malformed and unreachable organization reads use it. */
+const ORGANIZATION_CONNECTIVITY_ISSUE =
+  'organizationId: Polar could not be reached or returned an unexpected response.';
+
 let t: TestConvex<typeof schema>;
 let committedDisablePayments: boolean;
 
@@ -1079,7 +1083,7 @@ describe('provider Test', () => {
     [403, 'accessToken: The access token lacks the required scope or access.'],
     [404, 'organizationId: Polar could not find this organization in the selected environment.'],
     [429, 'accessToken: Polar rate limit reached. Try again later.'],
-    [500, 'Polar could not be reached or returned an unexpected response.'],
+    [500, ORGANIZATION_CONNECTIVITY_ISSUE],
   ])('organization status %i stops before product reads', async (status, issue) => {
     openDeployment();
     const { sessionId } = await seedFullSession(t, 'system_admin');
@@ -1097,6 +1101,40 @@ describe('provider Test', () => {
     expect(fetchRecords.map((record) => record.url)).toEqual([orgUrl()]);
     expectNoSecrets(result, ['SENTINEL_PROVIDER_BODY_7f3']);
   });
+
+  test.each([
+    ['missing capabilities', { id: FIXTURE_ORGANIZATION_ID }],
+    ['missing API capability', { id: FIXTURE_ORGANIZATION_ID, capabilities: {} }],
+    [
+      'non-boolean API capability',
+      { id: FIXTURE_ORGANIZATION_ID, capabilities: { api_access: 'false' } },
+    ],
+    ['missing ID', { capabilities: { api_access: true } }],
+    ['non-string ID', { id: 17, capabilities: { api_access: true } }],
+  ])(
+    'malformed organization body with %s returns the organization connectivity issue',
+    async (_label, body) => {
+      openDeployment();
+      const { sessionId } = await seedFullSession(t, 'system_admin');
+      await saveConfig(sessionId);
+      const before = await readConfigRow();
+      stubPolarFetch({
+        ...successRoutes(),
+        [orgUrl()]: () => jsonResponse(200, body),
+      });
+
+      const result = await t.action(api.system.payments.polar.testConfig, {
+        sessionId,
+        ...makeConfigForm(),
+      });
+
+      expect(result).toMatchObject({ success: false });
+      expect(result.details.issues).toEqual([ORGANIZATION_CONNECTIVITY_ISSUE]);
+      expect(fetchRecords.map((record) => record.url)).toEqual([orgUrl()]);
+      expect(unexpectedRequests).toEqual([]);
+      expect(await readConfigRow()).toEqual(before);
+    }
+  );
 
   test('disabled API capability is reported on the organization field', async () => {
     openDeployment();
@@ -1356,9 +1394,7 @@ describe('provider Test', () => {
       sessionId,
       ...makeConfigForm(),
     });
-    expect(malformedOrg.details.issues).toEqual([
-      'Polar could not be reached or returned an unexpected response.',
-    ]);
+    expect(malformedOrg.details.issues).toEqual([ORGANIZATION_CONNECTIVITY_ISSUE]);
 
     stubPolarFetch({
       ...successRoutes(),
@@ -1388,7 +1424,7 @@ describe('provider Test', () => {
 
     expect(result).toMatchObject({
       success: false,
-      details: { issues: ['Polar could not be reached or returned an unexpected response.'] },
+      details: { issues: [ORGANIZATION_CONNECTIVITY_ISSUE] },
     });
     expect(unexpectedRequests).toEqual([orgUrl()]);
     expectNoSecrets(result, [FIXTURE_ACCESS_TOKEN, FIXTURE_WEBHOOK_SECRET]);

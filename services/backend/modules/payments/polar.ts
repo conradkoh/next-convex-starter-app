@@ -28,6 +28,8 @@ const API_BASE_URLS = {
 
 const CONNECTIVITY_ISSUE = 'Polar could not be reached or returned an unexpected response.';
 
+const ORGANIZATION_CONNECTIVITY_ISSUE = `organizationId: ${CONNECTIVITY_ISSUE}`;
+
 /** Result of a credential Test. `issues` holds static, field-named strings. */
 export type TestResult = { success: boolean; message: string; details: { issues: string[] } };
 
@@ -88,7 +90,7 @@ const PRODUCT_STATUS_MESSAGES: Record<number, string> = {
 };
 
 function organizationIssue(status: number | null): string {
-  return (status !== null && ORGANIZATION_STATUS_ISSUES[status]) || CONNECTIVITY_ISSUE;
+  return (status !== null && ORGANIZATION_STATUS_ISSUES[status]) || ORGANIZATION_CONNECTIVITY_ISSUE;
 }
 
 function productPrefix(key: PaymentPlanKey): string {
@@ -103,9 +105,17 @@ function productStatusIssue(key: PaymentPlanKey, status: number | null): string 
 /** Checks the organization body. Returns an issue string, or null when the organization is usable. */
 // fallow-ignore-next-line complexity
 function organizationProblem(body: unknown, organizationId: string): string | null {
-  if (!isRecord(body) || !isRecord(body.capabilities)) return CONNECTIVITY_ISSUE;
-  if (body.id !== organizationId) return 'organizationId: Polar returned a different organization.';
-  if (body.capabilities.api_access !== true) {
+  if (!isRecord(body)) return ORGANIZATION_CONNECTIVITY_ISSUE;
+  const { id, capabilities } = body;
+  if (
+    typeof id !== 'string' ||
+    !isRecord(capabilities) ||
+    typeof capabilities.api_access !== 'boolean'
+  ) {
+    return ORGANIZATION_CONNECTIVITY_ISSUE;
+  }
+  if (id !== organizationId) return 'organizationId: Polar returned a different organization.';
+  if (!capabilities.api_access) {
     return 'organizationId: API access is disabled for this organization.';
   }
   return null;
