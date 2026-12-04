@@ -299,7 +299,27 @@ export default defineSchema({
       'priority',
       'createdAt',
       'subscriptionId',
-    ]),
+    ])
+    .index('by_user_provider_priority', [
+      'userId',
+      'provider',
+      'priority',
+      'createdAt',
+      'subscriptionId',
+    ])
+    .index('by_scope_priority', ['provider', 'environment', 'organizationId', 'priority']),
+
+  /** One row per user; times are epoch milliseconds and provider URLs are never stored. */
+  payment_checkoutAttempts: defineTable({
+    userId: v.id('users'),
+    ...paymentScopeFields,
+    planKey: paymentPlanKey,
+    catalogId: v.string(),
+    state: v.union(
+      v.object({ phase: v.literal('creating'), claimUntil: v.number() }),
+      v.object({ phase: v.literal('issued'), checkoutId: v.string(), expiresAt: v.number() })
+    ),
+  }).index('by_user', ['userId']),
 
   /**
    * Compact receipts for verified Polar webhook deliveries, one per webhook ID.
