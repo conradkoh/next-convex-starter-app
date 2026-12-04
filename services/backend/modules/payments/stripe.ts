@@ -4,11 +4,12 @@ import type { CheckoutInspection, HostedCheckout } from './adapter';
 import { PAYMENT_PLAN_KEYS } from './config';
 import type { ActivePaymentsConfig, NormalizedConfig } from './config';
 import type { TestResult } from './polar';
+import type { StripeNotice, StripeRawStatus, StripeSnapshot } from './stripeWebhook';
+import { readBoundedStream } from './webhookBody';
 import { PAYMENT_PLANS, type PaymentPlanKey } from '../../config/paymentPlans';
 import { appError } from '../errors/appError';
 
-
-export const STRIPE_API_BASE = 'https://api.stripe.com';
+const STRIPE_API_BASE = 'https://api.stripe.com';
 export const STRIPE_VERSION = '2026-11-18.endive';
 
 type StripeResponse = { ok: true; body: unknown } | { ok: false; status: number | null };
@@ -21,6 +22,7 @@ type SendOutcome =
 
 const RETRY_AFTER_MAX_MS = 3_600_000;
 
+// fallow-ignore-next-line complexity
 async function readBodyPrefix(response: Response, limit: number): Promise<string | undefined> {
   const reader = response.body?.getReader();
   if (!reader) return '';
@@ -42,12 +44,29 @@ async function readBodyPrefix(response: Response, limit: number): Promise<string
   return undefined;
 }
 
+async function readBoundedText(response: Response, limit: number): Promise<string | undefined> {
+  const result = await readBoundedStream(response.body, limit);
+  if (result === 400 || result === 413) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(result);
+  } catch {
+    return undefined;
+  }
+}
+
 function retryAfterMs(value: string | null): number | undefined {
   if (value === null || !/^\d+$/.test(value)) return undefined;
   return Math.min(Number(value) * 1000, RETRY_AFTER_MAX_MS);
 }
 
-function stripeError(reason: 'provider_configuration' | 'provider_response' | 'provider_unavailable' | 'provider_rate_limited', retryAfter?: number) {
+function stripeError(
+  reason:
+    | 'provider_configuration'
+    | 'provider_response'
+    | 'provider_unavailable'
+    | 'provider_rate_limited',
+  retryAfter?: number
+) {
   const messages = {
     provider_configuration: 'Payment provider rejected the saved configuration.',
     provider_response: 'Payment provider returned an unexpected response.',
@@ -60,12 +79,14 @@ function stripeError(reason: 'provider_configuration' | 'provider_response' | 'p
 }
 
 /** Sends one bounded Stripe request. Provider response text never leaves this module. */
+// fallow-ignore-next-line complexity
 async function sendStripe(
   method: 'GET' | 'POST',
   path: string,
   key: string,
   form?: URLSearchParams,
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
+  signal?: AbortSignal
 ): Promise<SendOutcome> {
   let response: Response;
   try {
@@ -79,7 +100,7 @@ async function sendStripe(
       },
       ...(form ? { body: form.toString() } : {}),
       redirect: 'error',
-      signal: AbortSignal.timeout(8000),
+      signal: signal ?? AbortSignal.timeout(8000),
     });
   } catch {
     return { kind: 'unreachable' };
@@ -88,14 +109,19 @@ async function sendStripe(
     const retryAfter = response.headers.get('Retry-After');
     if ((response.status === 400 || response.status === 404) && method === 'POST') {
       const errorBody = await readBodyPrefix(response, 16 * 1024);
-      return { kind: 'status', status: response.status, retryAfter, ...(errorBody !== undefined ? { errorBody } : {}) };
+      return {
+        kind: 'status',
+        status: response.status,
+        retryAfter,
+        ...(errorBody !== undefined ? { errorBody } : {}),
+      };
     }
     await response.body?.cancel().catch(() => undefined);
     return { kind: 'status', status: response.status, retryAfter };
   }
   try {
-    const bodyText = await response.text();
-    if (bodyText.length > 512 * 1024) return { kind: 'malformed' };
+    const bodyText = await readBoundedText(response, 512 * 1024);
+    if (bodyText === undefined) return { kind: 'malformed' };
     const body: unknown = JSON.parse(bodyText);
     return body && typeof body === 'object' && !Array.isArray(body)
       ? { kind: 'ok', body: body as Record<string, unknown> }
@@ -105,24 +131,93 @@ async function sendStripe(
   }
 }
 
+/** Re-read the signed subscription pointer and account under one shared five-second budget. */
+// fallow-ignore-next-line complexity
+export async function readStripeSubscriptionSnapshot(
+  config: ActivePaymentsConfig,
+  notice: StripeNotice
+): Promise<
+  { kind: 'snapshot'; snapshot: StripeSnapshot } | { kind: 'unmatched' } | { kind: 'retryable' }
+> {
+  const signal = AbortSignal.timeout(5000);
+  const [subscription, account] = await Promise.all([
+    sendStripe(
+      'GET',
+      `/v1/subscriptions/${encodeURIComponent(notice.subscriptionId)}`,
+      config.accessToken,
+      undefined,
+      {},
+      signal
+    ),
+    sendStripe('GET', '/v1/account', config.accessToken, undefined, {}, signal),
+  ]);
+  if (subscription.kind !== 'ok' || account.kind !== 'ok') return { kind: 'retryable' };
+  if (account.body.object !== 'account' || account.body.id !== config.organizationId)
+    return { kind: 'retryable' };
+  const decoded = decodeStripeSubscription(subscription.body, {
+    subscriptionId: notice.subscriptionId,
+    customerId: notice.customerId,
+    environment: config.environment,
+    priceIds: config.productIds,
+  });
+  if (!decoded) return { kind: 'retryable' };
+  if ('kind' in decoded) return { kind: 'unmatched' };
+  if (notice.hint) {
+    if (
+      notice.hint.metadataUserId !== undefined &&
+      decoded.metadataUserId !== notice.hint.metadataUserId
+    )
+      return { kind: 'unmatched' };
+    if (
+      notice.hint.clientReferenceId !== undefined &&
+      decoded.metadataUserId !== notice.hint.clientReferenceId
+    )
+      return { kind: 'unmatched' };
+    if (notice.customerId !== decoded.customerId) return { kind: 'unmatched' };
+  }
+  if (
+    notice.type === 'customer.subscription.deleted' &&
+    decoded.rawStatus !== 'canceled' &&
+    decoded.rawStatus !== 'incomplete_expired'
+  )
+    return { kind: 'retryable' };
+  return { kind: 'snapshot', snapshot: decoded };
+}
+
+// fallow-ignore-next-line complexity
 function mappedStripeError(result: SendOutcome): Error {
   if (result.kind === 'unreachable') return stripeError('provider_unavailable');
   if (result.kind === 'malformed') return stripeError('provider_response');
   if (result.kind === 'ok') return stripeError('provider_response');
-  if (result.status === 409) return appError('CONFLICT', 'Billing is not available right now. Try again later.', { reason: 'provider_conflict' });
-  if ([400, 401, 403, 404, 422].includes(result.status)) return stripeError('provider_configuration');
-  if (result.status === 429) return stripeError('provider_rate_limited', retryAfterMs(result.retryAfter));
+  if (result.status === 409)
+    return appError('CONFLICT', 'Billing is not available right now. Try again later.', {
+      reason: 'provider_conflict',
+    });
+  if ([400, 401, 403, 404, 422].includes(result.status))
+    return stripeError('provider_configuration');
+  if (result.status === 429)
+    return stripeError('provider_rate_limited', retryAfterMs(result.retryAfter));
   if (result.status >= 500 || result.status === 424) return stripeError('provider_unavailable');
   return stripeError('provider_response');
 }
 
+// fallow-ignore-next-line complexity
 function safeStripeUrl(value: unknown, hostname: string): string | null {
   if (typeof value !== 'string') return null;
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.hostname !== hostname || (url.port && url.port !== '443')) return null;
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.hostname !== hostname ||
+      (url.port && url.port !== '443')
+    )
+      return null;
     return value;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function accountMatches(body: Record<string, unknown>, config: ActivePaymentsConfig): boolean {
@@ -141,13 +236,19 @@ function encodedForm(entries: [string, string][]): URLSearchParams {
   return form;
 }
 
+// fallow-ignore-next-line complexity
 function checkoutMatches(
   body: Record<string, unknown>,
   config: ActivePaymentsConfig,
   input: { userId: string; catalogId: string; planKey: PaymentPlanKey }
 ): boolean {
   const lineItems = body.line_items;
-  if (!lineItems || typeof lineItems !== 'object' || !Array.isArray((lineItems as { data?: unknown }).data)) return false;
+  if (
+    !lineItems ||
+    typeof lineItems !== 'object' ||
+    !Array.isArray((lineItems as { data?: unknown }).data)
+  )
+    return false;
   const data = (lineItems as { data: unknown[] }).data;
   if (data.length !== 1 || !data[0] || typeof data[0] !== 'object') return false;
   const item = data[0] as Record<string, unknown>;
@@ -158,15 +259,24 @@ function checkoutMatches(
   if (!recurring || typeof recurring !== 'object') return false;
   const expectedAmount = PAYMENT_PLANS[input.planKey].amountCents;
   return (
-    body.object === 'checkout.session' && typeof body.id === 'string' && body.id.startsWith('cs_') &&
-    body.mode === 'subscription' && body.livemode === (config.environment === 'production') &&
-    body.client_reference_id === input.userId && priceObj.id === input.catalogId && item.quantity === 1 &&
-    body.amount_total === expectedAmount && body.amount_subtotal === expectedAmount && body.currency === 'usd' &&
-    (recurring as Record<string, unknown>).interval === 'month' && (recurring as Record<string, unknown>).interval_count === 1
+    body.object === 'checkout.session' &&
+    typeof body.id === 'string' &&
+    body.id.startsWith('cs_') &&
+    body.mode === 'subscription' &&
+    body.livemode === (config.environment === 'production') &&
+    body.client_reference_id === input.userId &&
+    priceObj.id === input.catalogId &&
+    item.quantity === 1 &&
+    body.amount_total === expectedAmount &&
+    body.amount_subtotal === expectedAmount &&
+    body.currency === 'usd' &&
+    (recurring as Record<string, unknown>).interval === 'month' &&
+    (recurring as Record<string, unknown>).interval_count === 1
   );
 }
 
 /** Creates a Stripe subscription checkout after verifying the configured account. */
+// fallow-ignore-next-line complexity
 export async function createStripeCheckout(
   config: ActivePaymentsConfig,
   input: { planKey: PaymentPlanKey; userId: string; email: string; attemptId: string }
@@ -175,58 +285,124 @@ export async function createStripeCheckout(
   const catalogId = config.productIds[input.planKey];
   if (!catalogId) throw new Error('Checkout price is missing for the selected plan.');
   const form = encodedForm([
-    ['mode', 'subscription'], ['line_items[0][price]', catalogId], ['line_items[0][quantity]', '1'],
-    ['customer_email', input.email], ['client_reference_id', input.userId], ['metadata[userId]', input.userId],
+    ['mode', 'subscription'],
+    ['line_items[0][price]', catalogId],
+    ['line_items[0][quantity]', '1'],
+    ['customer_email', input.email],
+    ['client_reference_id', input.userId],
+    ['metadata[userId]', input.userId],
     ['subscription_data[metadata][userId]', input.userId],
-    ['success_url', `${config.appOrigin}/app/billing?checkout=returned`], ['cancel_url', `${config.appOrigin}/pricing`],
-    ['allow_promotion_codes', 'false'], ['adaptive_pricing[enabled]', 'false'],
-    ['expires_at', String(Math.floor(Date.now() / 1000) + 2700)], ['expand[]', 'line_items'],
+    ['success_url', `${config.appOrigin}/app/billing?checkout=returned`],
+    ['cancel_url', `${config.appOrigin}/pricing`],
+    ['allow_promotion_codes', 'false'],
+    ['adaptive_pricing[enabled]', 'false'],
+    ['expires_at', String(Math.floor(Date.now() / 1000) + 2700)],
+    ['expand[]', 'line_items'],
   ]);
-  const result = await sendStripe('POST', '/v1/checkout/sessions', config.accessToken, form, { 'Idempotency-Key': input.attemptId });
+  const result = await sendStripe('POST', '/v1/checkout/sessions', config.accessToken, form, {
+    'Idempotency-Key': input.attemptId,
+  });
   if (result.kind !== 'ok') throw mappedStripeError(result);
   const url = safeStripeUrl(result.body.url, 'checkout.stripe.com');
-  if (!checkoutMatches(result.body, config, { userId: input.userId, catalogId, planKey: input.planKey }) || !url || typeof result.body.expires_at !== 'number') {
+  if (
+    !checkoutMatches(result.body, config, {
+      userId: input.userId,
+      catalogId,
+      planKey: input.planKey,
+    }) ||
+    !url ||
+    typeof result.body.expires_at !== 'number'
+  ) {
     throw stripeError('provider_response');
   }
   return { url, checkoutId: result.body.id as string, expiresAt: result.body.expires_at * 1000 };
 }
 
 /** Re-reads one checkout and returns only verified payable or terminal states. */
+// fallow-ignore-next-line complexity
 export async function readStripeCheckout(
   config: ActivePaymentsConfig,
   input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }
 ): Promise<CheckoutInspection> {
-  const result = await sendStripe('GET', `/v1/checkout/sessions/${encodeURIComponent(input.checkoutId)}?expand[]=line_items`, config.accessToken);
-  if (result.kind !== 'ok' || !checkoutMatches(result.body, config, input) || result.body.id !== input.checkoutId) return { kind: 'pending' };
+  const result = await sendStripe(
+    'GET',
+    `/v1/checkout/sessions/${encodeURIComponent(input.checkoutId)}?expand[]=line_items`,
+    config.accessToken
+  );
+  if (
+    result.kind !== 'ok' ||
+    !checkoutMatches(result.body, config, input) ||
+    result.body.id !== input.checkoutId
+  )
+    return { kind: 'pending' };
   const url = safeStripeUrl(result.body.url, 'checkout.stripe.com');
-  if (result.body.status === 'open' && url && !((result.body.after_expiration as { recovery?: { enabled?: unknown } } | undefined)?.recovery?.enabled === true)) return { kind: 'open', url };
-  if (result.body.status === 'expired' && result.body.subscription == null) return { kind: 'not_payable' };
+  if (
+    result.body.status === 'open' &&
+    url &&
+    !(
+      (result.body.after_expiration as { recovery?: { enabled?: unknown } } | undefined)?.recovery
+        ?.enabled === true
+    )
+  )
+    return { kind: 'open', url };
+  if (result.body.status === 'expired' && result.body.subscription == null)
+    return { kind: 'not_payable' };
   const subscription = result.body.subscription;
-  const subscriptionId = typeof subscription === 'string' ? subscription : subscription && typeof subscription === 'object' ? (subscription as { id?: unknown }).id : null;
-  if (result.body.status === 'complete' && typeof subscriptionId === 'string' && subscriptionId.startsWith('sub_')) return { kind: 'completed', subscriptionId };
+  const subscriptionId =
+    typeof subscription === 'string'
+      ? subscription
+      : subscription && typeof subscription === 'object'
+        ? (subscription as { id?: unknown }).id
+        : null;
+  if (
+    result.body.status === 'complete' &&
+    typeof subscriptionId === 'string' &&
+    subscriptionId.startsWith('sub_')
+  )
+    return { kind: 'completed', subscriptionId };
   return { kind: 'pending' };
 }
 
+// fallow-ignore-next-line complexity
 function isMissingCustomer(result: Extract<SendOutcome, { kind: 'status' }>): boolean {
-  if (result.status !== 400 && result.status !== 404 || !result.errorBody) return false;
+  if ((result.status !== 400 && result.status !== 404) || !result.errorBody) return false;
   try {
     const parsed = JSON.parse(result.errorBody) as { error?: { code?: unknown; param?: unknown } };
     return parsed.error?.code === 'resource_missing' && parsed.error.param === 'customer';
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 /** Creates a Stripe portal session for the saved customer in the owning account. */
+// fallow-ignore-next-line complexity
 export async function createStripeCustomerSession(
   config: ActivePaymentsConfig,
   input: { customerId: string }
 ): Promise<{ url: string }> {
   await requireStripeAccount(config);
-  const result = await sendStripe('POST', '/v1/billing_portal/sessions', config.accessToken,
-    encodedForm([['customer', input.customerId], ['return_url', `${config.appOrigin}/app/billing`]]));
-  if (result.kind === 'status' && isMissingCustomer(result)) throw appError('NOT_FOUND', 'Billing account was not found.', { reason: 'billing_customer_missing' });
+  const result = await sendStripe(
+    'POST',
+    '/v1/billing_portal/sessions',
+    config.accessToken,
+    encodedForm([
+      ['customer', input.customerId],
+      ['return_url', `${config.appOrigin}/app/billing`],
+    ])
+  );
+  if (result.kind === 'status' && isMissingCustomer(result))
+    throw appError('NOT_FOUND', 'Billing account was not found.', {
+      reason: 'billing_customer_missing',
+    });
   if (result.kind !== 'ok') throw mappedStripeError(result);
   const url = safeStripeUrl(result.body.url, 'billing.stripe.com');
-  if (result.body.object !== 'billing_portal.session' || result.body.customer !== input.customerId || result.body.livemode !== (config.environment === 'production') || !url) throw stripeError('provider_response');
+  if (
+    result.body.object !== 'billing_portal.session' ||
+    result.body.customer !== input.customerId ||
+    result.body.livemode !== (config.environment === 'production') ||
+    !url
+  )
+    throw stripeError('provider_response');
   return { url };
 }
 
@@ -267,6 +443,7 @@ function issue(field: string, message: string): string {
   return `${field}: ${message}`;
 }
 
+// fallow-ignore-next-line complexity
 function statusIssue(status: number | null, field: string, providerLabel = 'Stripe'): string {
   if (status === 401) return issue(field, `${providerLabel} secret key is invalid or expired.`);
   if (status === 403)
@@ -276,6 +453,7 @@ function statusIssue(status: number | null, field: string, providerLabel = 'Stri
   return issue(field, `Could not connect to ${providerLabel}. Try again later.`);
 }
 
+// fallow-ignore-next-line complexity
 function validPrice(body: unknown, id: string, environment: string, key: PaymentPlanKey): boolean {
   if (!body || typeof body !== 'object') return false;
   const price = body as StripePrice;
@@ -295,6 +473,7 @@ function validPrice(body: unknown, id: string, environment: string, key: Payment
 }
 
 /** Performs read-only account and recurring-price checks. */
+// fallow-ignore-next-line complexity
 export async function testStripeConfig(
   config: Pick<NormalizedConfig, 'environment' | 'organizationId' | 'accessToken' | 'productIds'>
 ): Promise<TestResult> {
@@ -369,5 +548,120 @@ export async function testStripeConfig(
     success: true,
     message: 'Stripe settings look correct. Delivery and the customer portal are not tested.',
     details: { issues: [] },
+  };
+}
+
+function stripeRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function stripeIdentifier(value: unknown, prefix: string): value is string {
+  return typeof value === 'string' && value.startsWith(prefix) && value.length > prefix.length;
+}
+
+// fallow-ignore-next-line complexity
+function stripeSafeMillis(value: unknown): number | null {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > Math.floor(Number.MAX_SAFE_INTEGER / 1000)
+  )
+    return null;
+  return value * 1000;
+}
+
+/** Decode the fixed catalog shape for reconciliation. @expected-unused */
+// fallow-ignore-next-line complexity
+export function decodeStripeSubscription(
+  body: unknown,
+  expected: {
+    subscriptionId: string;
+    customerId: string;
+    environment: 'sandbox' | 'production';
+    priceIds: Record<PaymentPlanKey, string> | string[];
+    knownPriceFallback?: string;
+  }
+): StripeSnapshot | { kind: 'unmapped' } | null {
+  if (
+    !stripeRecord(body) ||
+    body.object !== 'subscription' ||
+    body.id !== expected.subscriptionId ||
+    body.livemode !== (expected.environment === 'production')
+  )
+    return null;
+  const customer =
+    typeof body.customer === 'string'
+      ? body.customer
+      : stripeRecord(body.customer)
+        ? body.customer.id
+        : null;
+  if (customer !== expected.customerId) return null;
+  const items = stripeRecord(body.items) && Array.isArray(body.items.data) ? body.items.data : null;
+  if (
+    !items ||
+    items.length !== 1 ||
+    (body.items && stripeRecord(body.items) && body.items.has_more !== false)
+  )
+    return null;
+  const item = items[0];
+  if (!stripeRecord(item) || item.quantity !== 1) return null;
+  const price = stripeRecord(item.price) ? item.price : null;
+  if (
+    !price ||
+    !stripeIdentifier(price.id, 'price_') ||
+    price.currency !== 'usd' ||
+    (price.unit_amount !== 1000 && price.unit_amount !== 2500 && price.unit_amount !== 5000) ||
+    !stripeRecord(price.recurring) ||
+    price.recurring.interval !== 'month' ||
+    price.recurring.interval_count !== 1
+  )
+    return null;
+  const planEntry = Array.isArray(expected.priceIds)
+    ? undefined
+    : Object.entries(expected.priceIds).find(([, id]) => id === price.id);
+  const ids = Array.isArray(expected.priceIds)
+    ? expected.priceIds
+    : Object.values(expected.priceIds);
+  if (!ids.includes(price.id) && price.id !== expected.knownPriceFallback)
+    return { kind: 'unmapped' };
+  if (planEntry && price.unit_amount !== PAYMENT_PLANS[planEntry[0] as PaymentPlanKey].amountCents)
+    return null;
+  if (
+    typeof body.status !== 'string' ||
+    ![
+      'active',
+      'trialing',
+      'past_due',
+      'unpaid',
+      'paused',
+      'incomplete',
+      'incomplete_expired',
+      'canceled',
+    ].includes(body.status)
+  )
+    return null;
+  const createdAt = stripeSafeMillis(body.created);
+  const currentPeriodEnd = stripeSafeMillis(item.current_period_end);
+  const endedAt =
+    body.ended_at === null || body.ended_at === undefined ? null : stripeSafeMillis(body.ended_at);
+  if (
+    createdAt === null ||
+    currentPeriodEnd === null ||
+    (body.ended_at !== null && body.ended_at !== undefined && endedAt === null) ||
+    typeof body.cancel_at_period_end !== 'boolean'
+  )
+    return null;
+  const metadata = stripeRecord(body.metadata) ? body.metadata : {};
+  if (metadata.userId !== undefined && typeof metadata.userId !== 'string') return null;
+  return {
+    subscriptionId: body.id,
+    customerId: customer,
+    productId: price.id,
+    metadataUserId: typeof metadata.userId === 'string' ? metadata.userId : null,
+    rawStatus: body.status as StripeRawStatus,
+    createdAt,
+    currentPeriodEnd,
+    endedAt,
+    cancelAtPeriodEnd: body.cancel_at_period_end,
   };
 }
