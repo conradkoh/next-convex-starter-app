@@ -1,11 +1,234 @@
-import { PAYMENT_PLAN_KEYS, type NormalizedConfig } from './config';
+import type { ErrorDetails } from '@workspace/shared/domain/errors';
+
+import type { CheckoutInspection, HostedCheckout } from './adapter';
+import { PAYMENT_PLAN_KEYS } from './config';
+import type { ActivePaymentsConfig, NormalizedConfig } from './config';
 import type { TestResult } from './polar';
 import { PAYMENT_PLANS, type PaymentPlanKey } from '../../config/paymentPlans';
+import { appError } from '../errors/appError';
+
 
 export const STRIPE_API_BASE = 'https://api.stripe.com';
 export const STRIPE_VERSION = '2026-11-18.endive';
 
 type StripeResponse = { ok: true; body: unknown } | { ok: false; status: number | null };
+
+type SendOutcome =
+  | { kind: 'ok'; body: Record<string, unknown> }
+  | { kind: 'status'; status: number; retryAfter: string | null; errorBody?: string }
+  | { kind: 'malformed' }
+  | { kind: 'unreachable' };
+
+const RETRY_AFTER_MAX_MS = 3_600_000;
+
+async function readBodyPrefix(response: Response, limit: number): Promise<string | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    while (text.length <= limit) {
+      const { done, value } = await reader.read();
+      if (done) return text;
+      text += decoder.decode(value, { stream: true });
+      if (text.length > limit) {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function retryAfterMs(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value)) return undefined;
+  return Math.min(Number(value) * 1000, RETRY_AFTER_MAX_MS);
+}
+
+function stripeError(reason: 'provider_configuration' | 'provider_response' | 'provider_unavailable' | 'provider_rate_limited', retryAfter?: number) {
+  const messages = {
+    provider_configuration: 'Payment provider rejected the saved configuration.',
+    provider_response: 'Payment provider returned an unexpected response.',
+    provider_unavailable: 'Payment provider is unavailable. Try again later.',
+    provider_rate_limited: 'Payment provider rate limit reached. Try again later.',
+  } as const;
+  const details: ErrorDetails = { reason };
+  if (retryAfter !== undefined) details.retryAfterMs = retryAfter;
+  return appError('INTERNAL_ERROR', messages[reason], details);
+}
+
+/** Sends one bounded Stripe request. Provider response text never leaves this module. */
+async function sendStripe(
+  method: 'GET' | 'POST',
+  path: string,
+  key: string,
+  form?: URLSearchParams,
+  extraHeaders: Record<string, string> = {}
+): Promise<SendOutcome> {
+  let response: Response;
+  try {
+    response = await fetch(`${STRIPE_API_BASE}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Stripe-Version': STRIPE_VERSION,
+        ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...extraHeaders,
+      },
+      ...(form ? { body: form.toString() } : {}),
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    return { kind: 'unreachable' };
+  }
+  if (response.status !== 200) {
+    const retryAfter = response.headers.get('Retry-After');
+    if ((response.status === 400 || response.status === 404) && method === 'POST') {
+      const errorBody = await readBodyPrefix(response, 16 * 1024);
+      return { kind: 'status', status: response.status, retryAfter, ...(errorBody !== undefined ? { errorBody } : {}) };
+    }
+    await response.body?.cancel().catch(() => undefined);
+    return { kind: 'status', status: response.status, retryAfter };
+  }
+  try {
+    const bodyText = await response.text();
+    if (bodyText.length > 512 * 1024) return { kind: 'malformed' };
+    const body: unknown = JSON.parse(bodyText);
+    return body && typeof body === 'object' && !Array.isArray(body)
+      ? { kind: 'ok', body: body as Record<string, unknown> }
+      : { kind: 'malformed' };
+  } catch {
+    return { kind: 'malformed' };
+  }
+}
+
+function mappedStripeError(result: SendOutcome): Error {
+  if (result.kind === 'unreachable') return stripeError('provider_unavailable');
+  if (result.kind === 'malformed') return stripeError('provider_response');
+  if (result.kind === 'ok') return stripeError('provider_response');
+  if (result.status === 409) return appError('CONFLICT', 'Billing is not available right now. Try again later.', { reason: 'provider_conflict' });
+  if ([400, 401, 403, 404, 422].includes(result.status)) return stripeError('provider_configuration');
+  if (result.status === 429) return stripeError('provider_rate_limited', retryAfterMs(result.retryAfter));
+  if (result.status >= 500 || result.status === 424) return stripeError('provider_unavailable');
+  return stripeError('provider_response');
+}
+
+function safeStripeUrl(value: unknown, hostname: string): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.hostname !== hostname || (url.port && url.port !== '443')) return null;
+    return value;
+  } catch { return null; }
+}
+
+function accountMatches(body: Record<string, unknown>, config: ActivePaymentsConfig): boolean {
+  return body.object === 'account' && body.id === config.organizationId;
+}
+
+async function requireStripeAccount(config: ActivePaymentsConfig): Promise<void> {
+  const result = await sendStripe('GET', '/v1/account', config.accessToken);
+  if (result.kind !== 'ok') throw mappedStripeError(result);
+  if (!accountMatches(result.body, config)) throw stripeError('provider_configuration');
+}
+
+function encodedForm(entries: [string, string][]): URLSearchParams {
+  const form = new URLSearchParams();
+  for (const [key, value] of entries) form.append(key, value);
+  return form;
+}
+
+function checkoutMatches(
+  body: Record<string, unknown>,
+  config: ActivePaymentsConfig,
+  input: { userId: string; catalogId: string; planKey: PaymentPlanKey }
+): boolean {
+  const lineItems = body.line_items;
+  if (!lineItems || typeof lineItems !== 'object' || !Array.isArray((lineItems as { data?: unknown }).data)) return false;
+  const data = (lineItems as { data: unknown[] }).data;
+  if (data.length !== 1 || !data[0] || typeof data[0] !== 'object') return false;
+  const item = data[0] as Record<string, unknown>;
+  const price = item.price;
+  if (!price || typeof price !== 'object') return false;
+  const priceObj = price as Record<string, unknown>;
+  const recurring = priceObj.recurring;
+  if (!recurring || typeof recurring !== 'object') return false;
+  const expectedAmount = PAYMENT_PLANS[input.planKey].amountCents;
+  return (
+    body.object === 'checkout.session' && typeof body.id === 'string' && body.id.startsWith('cs_') &&
+    body.mode === 'subscription' && body.livemode === (config.environment === 'production') &&
+    body.client_reference_id === input.userId && priceObj.id === input.catalogId && item.quantity === 1 &&
+    body.amount_total === expectedAmount && body.amount_subtotal === expectedAmount && body.currency === 'usd' &&
+    (recurring as Record<string, unknown>).interval === 'month' && (recurring as Record<string, unknown>).interval_count === 1
+  );
+}
+
+/** Creates a Stripe subscription checkout after verifying the configured account. */
+export async function createStripeCheckout(
+  config: ActivePaymentsConfig,
+  input: { planKey: PaymentPlanKey; userId: string; email: string; attemptId: string }
+): Promise<HostedCheckout> {
+  await requireStripeAccount(config);
+  const catalogId = config.productIds[input.planKey];
+  if (!catalogId) throw new Error('Checkout price is missing for the selected plan.');
+  const form = encodedForm([
+    ['mode', 'subscription'], ['line_items[0][price]', catalogId], ['line_items[0][quantity]', '1'],
+    ['customer_email', input.email], ['client_reference_id', input.userId], ['metadata[userId]', input.userId],
+    ['subscription_data[metadata][userId]', input.userId],
+    ['success_url', `${config.appOrigin}/app/billing?checkout=returned`], ['cancel_url', `${config.appOrigin}/pricing`],
+    ['allow_promotion_codes', 'false'], ['adaptive_pricing[enabled]', 'false'],
+    ['expires_at', String(Math.floor(Date.now() / 1000) + 2700)], ['expand[]', 'line_items'],
+  ]);
+  const result = await sendStripe('POST', '/v1/checkout/sessions', config.accessToken, form, { 'Idempotency-Key': input.attemptId });
+  if (result.kind !== 'ok') throw mappedStripeError(result);
+  const url = safeStripeUrl(result.body.url, 'checkout.stripe.com');
+  if (!checkoutMatches(result.body, config, { userId: input.userId, catalogId, planKey: input.planKey }) || !url || typeof result.body.expires_at !== 'number') {
+    throw stripeError('provider_response');
+  }
+  return { url, checkoutId: result.body.id as string, expiresAt: result.body.expires_at * 1000 };
+}
+
+/** Re-reads one checkout and returns only verified payable or terminal states. */
+export async function readStripeCheckout(
+  config: ActivePaymentsConfig,
+  input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }
+): Promise<CheckoutInspection> {
+  const result = await sendStripe('GET', `/v1/checkout/sessions/${encodeURIComponent(input.checkoutId)}?expand[]=line_items`, config.accessToken);
+  if (result.kind !== 'ok' || !checkoutMatches(result.body, config, input) || result.body.id !== input.checkoutId) return { kind: 'pending' };
+  const url = safeStripeUrl(result.body.url, 'checkout.stripe.com');
+  if (result.body.status === 'open' && url && !((result.body.after_expiration as { recovery?: { enabled?: unknown } } | undefined)?.recovery?.enabled === true)) return { kind: 'open', url };
+  if (result.body.status === 'expired' && result.body.subscription == null) return { kind: 'not_payable' };
+  const subscription = result.body.subscription;
+  const subscriptionId = typeof subscription === 'string' ? subscription : subscription && typeof subscription === 'object' ? (subscription as { id?: unknown }).id : null;
+  if (result.body.status === 'complete' && typeof subscriptionId === 'string' && subscriptionId.startsWith('sub_')) return { kind: 'completed', subscriptionId };
+  return { kind: 'pending' };
+}
+
+function isMissingCustomer(result: Extract<SendOutcome, { kind: 'status' }>): boolean {
+  if (result.status !== 400 && result.status !== 404 || !result.errorBody) return false;
+  try {
+    const parsed = JSON.parse(result.errorBody) as { error?: { code?: unknown; param?: unknown } };
+    return parsed.error?.code === 'resource_missing' && parsed.error.param === 'customer';
+  } catch { return false; }
+}
+
+/** Creates a Stripe portal session for the saved customer in the owning account. */
+export async function createStripeCustomerSession(
+  config: ActivePaymentsConfig,
+  input: { customerId: string }
+): Promise<{ url: string }> {
+  await requireStripeAccount(config);
+  const result = await sendStripe('POST', '/v1/billing_portal/sessions', config.accessToken,
+    encodedForm([['customer', input.customerId], ['return_url', `${config.appOrigin}/app/billing`]]));
+  if (result.kind === 'status' && isMissingCustomer(result)) throw appError('NOT_FOUND', 'Billing account was not found.', { reason: 'billing_customer_missing' });
+  if (result.kind !== 'ok') throw mappedStripeError(result);
+  const url = safeStripeUrl(result.body.url, 'billing.stripe.com');
+  if (result.body.object !== 'billing_portal.session' || result.body.customer !== input.customerId || result.body.livemode !== (config.environment === 'production') || !url) throw stripeError('provider_response');
+  return { url };
+}
 
 async function getStripe(path: string, key: string): Promise<StripeResponse> {
   try {
