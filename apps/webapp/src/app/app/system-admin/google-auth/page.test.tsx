@@ -113,7 +113,8 @@ describe('GoogleAuthConfigPage copy rows', () => {
     await user.click(copyButtonFor(origin));
 
     expect(writeText).toHaveBeenCalledWith(origin);
-    const copied = await screen.findByRole('button', { name: 'Copied' });
+    const copied = await screen.findByRole('button', { name: 'Copy copied' });
+    expect(copied).toHaveTextContent('Copied');
     expect(copied.querySelector('.lucide-check')).not.toBeNull();
     expect(copyButtonFor(redirectUri)).toHaveAccessibleName('Copy');
 
