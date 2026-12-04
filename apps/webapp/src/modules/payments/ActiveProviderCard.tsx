@@ -87,7 +87,7 @@ export function ActiveProviderCard({
   const helper = pending
     ? 'Saving the active provider…'
     : !selected
-      ? 'Choose an enabled provider.'
+      ? 'Only an enabled provider can be active.'
       : selected === activeProvider
         ? 'This is the current active provider.'
         : providers[selected].status !== 'enabled'

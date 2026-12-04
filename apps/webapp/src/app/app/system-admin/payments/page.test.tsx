@@ -160,6 +160,112 @@ describe('PaymentsAdminPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('locks saved scope fields while each provider is enabled', () => {
+    setup();
+    const polar = within(screen.getByRole('region', { name: 'Polar' }));
+    const stripe = within(screen.getByRole('region', { name: 'Stripe' }));
+    expect(polar.getByLabelText('Polar environment')).toBeDisabled();
+    expect(polar.getByLabelText('Polar organization ID')).toBeDisabled();
+    expect(
+      polar.getByText('Disable Polar before changing the organization ID.')
+    ).toBeInTheDocument();
+    expect(stripe.getByLabelText('Stripe account ID')).toBeDisabled();
+    expect(stripe.getByText('Disable Stripe before changing the account.')).toBeInTheDocument();
+  });
+
+  it('shows the incomplete and dirty switch guidance in the matching section', async () => {
+    const user = userEvent.setup();
+    mocks.fixtures = {
+      'selection.getSelection': selection(),
+      'polar.getConfig': {
+        config: { ...configFixtures()['polar.getConfig'].config, hasAccessToken: false },
+        webhookUrl: null,
+      },
+      'stripe.getConfig': configFixtures()['stripe.getConfig'],
+    };
+    render(<PaymentsAdminPage />);
+    const polar = within(screen.getByRole('region', { name: 'Polar' }));
+    const toggle = polar.getByRole('switch', { name: 'Polar payments' });
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      polar.getByText('Save a complete configuration before enabling payments.')
+    ).toBeInTheDocument();
+    const stripe = within(screen.getByRole('region', { name: 'Stripe' }));
+    await user.type(stripe.getByLabelText('Stripe app origin'), '/draft');
+    expect(stripe.getByRole('switch', { name: 'Stripe payments' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    expect(
+      stripe.getByText('Save your changes before enabling or disabling payments.')
+    ).toBeInTheDocument();
+  });
+
+  it('shows test results per provider and clears only the edited section result', async () => {
+    const user = userEvent.setup();
+    setup();
+    const polar = within(screen.getByRole('region', { name: 'Polar' }));
+    const stripe = within(screen.getByRole('region', { name: 'Stripe' }));
+    mocks.calls[refs.polarTest].mockResolvedValueOnce({
+      success: true,
+      message: 'Polar verified.',
+      details: { issues: [] },
+    });
+    mocks.calls[refs.stripeTest].mockResolvedValueOnce({
+      success: false,
+      message: 'Stripe needs work.',
+      details: { issues: ['Account unavailable.', 'Price missing.'] },
+    });
+    await user.click(polar.getByRole('button', { name: 'Test Polar configuration' }));
+    expect(await polar.findByText('Configuration test passed')).toBeInTheDocument();
+    await user.click(stripe.getByRole('button', { name: 'Test Stripe configuration' }));
+    expect(await stripe.findByText('Configuration test failed')).toBeInTheDocument();
+    expect(stripe.getAllByRole('listitem')).toHaveLength(2);
+    await user.type(polar.getByLabelText('Polar app origin'), '/edit');
+    expect(polar.queryByText('Configuration test passed')).not.toBeInTheDocument();
+    expect(stripe.getByText('Configuration test failed')).toBeInTheDocument();
+  });
+
+  it('shows readiness and subscriber impact for each scoped provider', () => {
+    const current = selection();
+    current.providers.stripe.readiness = 'disabled';
+    mocks.fixtures = { 'selection.getSelection': current, ...configFixtures() };
+    render(<PaymentsAdminPage />);
+    const polar = within(screen.getByRole('region', { name: 'Polar' }));
+    const stripe = within(screen.getByRole('region', { name: 'Stripe' }));
+    expect(polar.getAllByText('Enabled').length).toBeGreaterThan(0);
+    expect(polar.getByText('Has subscribers')).toBeInTheDocument();
+    expect(stripe.getAllByText('Disabled').length).toBeGreaterThan(0);
+    expect(stripe.queryByText('Has subscribers')).not.toBeInTheDocument();
+  });
+
+  it('shows the active-provider and Stripe key change guidance', async () => {
+    const user = userEvent.setup();
+    const current = selection(null);
+    current.providers.stripe.readiness = 'disabled';
+    const stripeConfig = configFixtures()['stripe.getConfig'];
+    stripeConfig.config.enabled = false;
+    mocks.fixtures = {
+      'selection.getSelection': current,
+      ...configFixtures(),
+      'stripe.getConfig': stripeConfig,
+    };
+    const view = render(<PaymentsAdminPage />);
+    expect(screen.getByText('Only an enabled provider can be active.')).toBeInTheDocument();
+    const stripe = within(screen.getByRole('region', { name: 'Stripe' }));
+    await user.clear(stripe.getByLabelText('Stripe account ID'));
+    await user.type(stripe.getByLabelText('Stripe account ID'), 'acct_changed');
+    expect(stripe.getByText('Changing the account requires a new secret key.')).toBeInTheDocument();
+    stripeConfig.config.enabled = true;
+    mocks.fixtures['stripe.getConfig'] = stripeConfig;
+    view.rerender(<PaymentsAdminPage />);
+    await user.clear(stripe.getByLabelText('Stripe secret key'));
+    await user.type(stripe.getByLabelText('Stripe secret key'), 'sk_live_changed');
+    expect(
+      stripe.getByText('Disable Stripe before switching between test and live mode.')
+    ).toBeInTheDocument();
+  });
+
   it('switches the active provider after a confirmed save', async () => {
     const user = userEvent.setup();
     const view = setup();
@@ -173,6 +279,9 @@ describe('PaymentsAdminPage', () => {
     ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(mocks.calls[refs.setActive]).not.toHaveBeenCalled();
+    expect(
+      await screen.findAllByText('Not saved. The active provider is still Polar.')
+    ).not.toHaveLength(0);
     await user.click(screen.getByRole('combobox', { name: 'Active provider' }));
     await user.click(await screen.findByRole('option', { name: 'Stripe · Enabled' }));
     await user.click(screen.getByRole('button', { name: 'Save provider' }));
@@ -193,6 +302,42 @@ describe('PaymentsAdminPage', () => {
     expect(await screen.findByRole('navigation', { name: 'Provider sections' })).toHaveTextContent(
       'Active: Stripe'
     );
+  });
+
+  it('guards the active provider selector and reloads conflicts', async () => {
+    const user = userEvent.setup();
+    const view = setup();
+    expect(screen.getByText('This is the current active provider.')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Active provider' }));
+    await user.click(await screen.findByRole('option', { name: 'Stripe · Enabled' }));
+    const selectionState = selection();
+    selectionState.providers.stripe.readiness = 'disabled';
+    mocks.fixtures['selection.getSelection'] = selectionState;
+    view.rerender(<PaymentsAdminPage />);
+    expect(
+      screen.getByText('Stripe must be enabled before it can be the active provider.')
+    ).toBeInTheDocument();
+    const ready = selection();
+    mocks.fixtures['selection.getSelection'] = ready;
+    view.rerender(<PaymentsAdminPage />);
+    await user.click(screen.getByRole('combobox', { name: 'Active provider' }));
+    await user.click(await screen.findByRole('option', { name: 'Stripe · Enabled' }));
+    mocks.calls[refs.setActive].mockRejectedValueOnce({
+      data: { code: 'CONFLICT', message: 'Conflict', details: {} },
+    });
+    await user.click(screen.getByRole('button', { name: 'Save provider' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Switch to Stripe' })
+    );
+    expect(await screen.findByRole('button', { name: 'Reload selection' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reload selection' }));
+    expect(screen.getByText('This is the current active provider.')).toBeInTheDocument();
+    expect(mocks.calls[refs.setActive]).toHaveBeenCalledTimes(1);
+    const activeUnready = selection('stripe');
+    activeUnready.providers.stripe.readiness = 'disabled';
+    mocks.fixtures['selection.getSelection'] = activeUnready;
+    view.rerender(<PaymentsAdminPage />);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 
   it('saves one provider without changing the other draft or calling its mutation', async () => {
