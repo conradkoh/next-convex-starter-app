@@ -12,3 +12,7 @@ Application-specific (non-framework) documentation.
 ## Appearance
 
 - **Display Size (UI scale):** [Per-device display size preference](design/display-size.md)
+
+## Billing
+
+- **Guide:** [Polar.sh subscription payments](../developer/polar-payments.md) — opt-in, off by default; admin setup, webhook and recovery.
