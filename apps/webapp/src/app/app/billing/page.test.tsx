@@ -54,6 +54,45 @@ beforeEach(() => {
   Object.defineProperty(window, 'location', { value: { assign: mocks.assign }, writable: true });
 });
 describe('BillingPage', () => {
+  it('shows the loading state while availability is unresolved', async () => {
+    mocks.available = null;
+    mocks.subscription = undefined;
+    render(<BillingPage />);
+    expect(await screen.findByText('Loading billing')).toBeInTheDocument();
+    expect(screen.getByText('Loading billing').parentElement).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('shows the unavailable state without subscription actions', async () => {
+    mocks.available = false;
+    render(<BillingPage />);
+    expect(await screen.findByText('Billing is not available')).toBeInTheDocument();
+    expect(
+      screen.getByText('Payments are not configured for this deployment.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to dashboard' })).toHaveAttribute('href', '/app');
+    expect(screen.queryByRole('button', { name: 'Manage subscription' })).not.toBeInTheDocument();
+  });
+
+  it('asks anonymous users to open profile and does not create a customer session', async () => {
+    mocks.auth = { state: 'authenticated', user: { type: 'anonymous' } };
+    render(<BillingPage />);
+    expect(await screen.findByText('A full account is required')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open profile' })).toHaveAttribute(
+      'href',
+      '/app/profile'
+    );
+    expect(mocks.portal).not.toHaveBeenCalled();
+  });
+
+  it('shows the unauthorized page when the user is logged out', async () => {
+    mocks.auth = { state: 'unauthenticated' };
+    render(<BillingPage />);
+    expect(
+      await screen.findByRole('heading', { name: 'Authentication Required' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign In' })).toHaveAttribute('href', '/login');
+  });
+
   it('shows the no-subscription path for a full account', async () => {
     render(<BillingPage />);
     expect(await screen.findByText('No subscription yet')).toBeInTheDocument();
@@ -174,6 +213,38 @@ describe('BillingPage', () => {
       .click(await screen.findByRole('button', { name: 'Manage subscription' }));
     expect(mocks.portal).toHaveBeenCalledTimes(1);
     expect(mocks.assign).toHaveBeenCalledWith('https://portal.example');
+  });
+
+  it('locks portal management while the customer session request is pending', async () => {
+    mocks.subscription = {
+      planKey: 'basic',
+      status: 'active',
+      providerStatus: 'active',
+      currentPeriodEnd: Date.UTC(2027, 2, 4),
+      endedAt: null,
+      cancelAtPeriodEnd: false,
+      canStartCheckout: false,
+    };
+    mocks.portal.mockReturnValue(new Promise(() => {}));
+    render(<BillingPage />);
+    const button = await screen.findByRole('button', { name: 'Manage subscription' });
+    await userEvent.setup().click(button);
+    const pendingButton = screen.getByRole('button', { name: 'Opening billing…' });
+    expect(pendingButton).toBeDisabled();
+    await userEvent.setup().click(pendingButton);
+    expect(mocks.portal).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows unavailable when the backend disables payments before app info updates', async () => {
+    mocks.available = true;
+    mocks.subscription = Object.assign(new Error('disabled'), {
+      data: { code: 'FEATURE_DISABLED', message: 'Payments are disabled.' },
+    });
+    render(<BillingPage />);
+    expect(await screen.findByText('Billing is not available')).toBeInTheDocument();
+    expect(
+      screen.getByText('Payments are not configured for this deployment.')
+    ).toBeInTheDocument();
   });
 
   it('shows portal failures inline and re-enables the action', async () => {

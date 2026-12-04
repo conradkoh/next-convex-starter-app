@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   assign: vi.fn(),
   queryMap: {} as Record<string, unknown>,
   disableLogin: false,
+  googleAuthAvailable: true,
 }));
 vi.mock('@workspace/backend/convex/_generated/api', () => ({
   api: {
@@ -36,7 +37,7 @@ vi.mock('convex-helpers/react/sessions', () => ({
 vi.mock('@/modules/app/useAppInfo', () => ({
   useAppInfo: () => ({ isLoading: mocks.appLoading }),
   usePaymentsAvailable: () => mocks.available,
-  useGoogleAuthAvailable: () => true,
+  useGoogleAuthAvailable: () => mocks.googleAuthAvailable,
 }));
 vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: () => mocks.auth }));
 vi.mock('@workspace/backend/config/featureFlags', () => ({
@@ -67,6 +68,7 @@ beforeEach(() => {
   mocks.assign.mockReset();
   mocks.queryMap = {};
   mocks.disableLogin = false;
+  mocks.googleAuthAvailable = true;
   Object.defineProperty(window, 'location', { value: { assign: mocks.assign }, writable: true });
 });
 
@@ -124,6 +126,19 @@ describe('PricingPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Subscriptions need a full account.');
     expect(screen.getAllByRole('link', { name: 'Use a full account' })).toHaveLength(3);
     expect(mocks.queryMap).toEqual({});
+  });
+
+  it('shows the profile path when Google account upgrades are unavailable', () => {
+    mocks.appLoading = false;
+    mocks.available = true;
+    mocks.googleAuthAvailable = false;
+    mocks.auth = { state: 'authenticated', user: { type: 'anonymous' } };
+    mocks.subscription = null;
+    render(<PricingPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Account upgrades are not available right now'
+    );
+    expect(screen.getAllByRole('link', { name: 'Open profile' })).toHaveLength(3);
   });
 
   it('hides checkout controls when login is disabled', () => {

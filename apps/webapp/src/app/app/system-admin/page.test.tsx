@@ -38,8 +38,12 @@ beforeEach(() => {
 describe('System admin dashboard payments status', () => {
   it('shows Disabled in the payments card and information row', () => {
     render(<AdminDashboard />);
-    expect(screen.getByText('Payments')).toBeInTheDocument();
-    expect(screen.getAllByText('Disabled')).toHaveLength(2);
+    const card = screen.getByText('Payments').closest('[data-slot="card"]');
+    const row = screen.getByText('Payments:').parentElement;
+    const cardStatus = card?.querySelector('.text-xl')?.textContent;
+    const rowStatus = row?.lastElementChild?.textContent;
+    expect(cardStatus).toBe('Disabled');
+    expect(rowStatus).toBe(cardStatus);
   });
   it.each(['enabled', 'unconfigured'] as const)('maps %s in both dashboard locations', (status) => {
     mocks.status = status;

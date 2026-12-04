@@ -125,6 +125,18 @@ describe('PaymentsAdminPage', () => {
     expect(await screen.findByLabelText('Access token')).toHaveValue('•'.repeat(32));
     expect(document.body).not.toHaveTextContent('fixture-secret');
     expect(document.body).not.toHaveTextContent('fixture-webhook-secret');
+    expect(screen.queryAllByDisplayValue('fixture-secret')).toHaveLength(0);
+    expect(screen.queryAllByDisplayValue('fixture-webhook-secret')).toHaveLength(0);
+  });
+
+  it('labels the configured webhook URL input and copy action', async () => {
+    mocks.appInfo = { paymentsDetails: { status: 'unconfigured', killSwitchOn: false } };
+    mocks.query = { webhookUrl: 'https://example.test/webhooks/polar', config: null };
+    render(<PaymentsAdminPage />);
+    expect(await screen.findByRole('textbox', { name: 'Webhook URL' })).toHaveValue(
+      'https://example.test/webhooks/polar'
+    );
+    expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument();
   });
 
   it('reports every empty field with accessible errors and does not save', async () => {
@@ -251,6 +263,20 @@ describe('PaymentsAdminPage', () => {
     );
   });
 
+  it('sends one toggle mutation for two rapid activations', async () => {
+    mocks.appInfo = { paymentsDetails: { status: 'disabled', killSwitchOn: false } };
+    mocks.query = { webhookUrl: null, config: completeConfig() };
+    mocks.toggle.mockReturnValue(new Promise(() => {}));
+    render(<PaymentsAdminPage />);
+    const toggle = await screen.findByRole('switch', { name: 'Payments' });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    act(() => {
+      fireEvent.click(toggle);
+      fireEvent.click(toggle);
+    });
+    expect(mocks.toggle).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels reset without changing config, returns focus, and confirms with the revision', async () => {
     mocks.appInfo = { paymentsDetails: { status: 'enabled', killSwitchOn: false } };
     mocks.query = { webhookUrl: null, config: completeConfig() };
@@ -304,7 +330,7 @@ describe('PaymentsAdminPage', () => {
     mocks.query = { webhookUrl: 'https://example.test/webhooks/polar', config: null };
     render(<PaymentsAdminPage />);
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Webhook URL' }));
       await Promise.resolve();
     });
     expect(writeText).toHaveBeenCalledWith('https://example.test/webhooks/polar');
@@ -312,7 +338,7 @@ describe('PaymentsAdminPage', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Webhook URL' })).toBeInTheDocument();
     vi.useRealTimers();
   });
 });
