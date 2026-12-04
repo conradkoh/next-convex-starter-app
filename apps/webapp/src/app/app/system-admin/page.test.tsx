@@ -20,4 +20,13 @@ describe('System admin dashboard payments status', () => {
     const label = status === 'enabled' ? 'Enabled' : 'Unconfigured';
     expect(screen.getAllByText(label).length).toBeGreaterThanOrEqual(2);
   });
+  it('shows a loading placeholder in the Payments card and System Information row', () => {
+    mocks.loading = true;
+    render(<AdminDashboard />);
+    const paymentsRow = screen.getByText('Payments:').parentElement;
+    expect(paymentsRow?.lastElementChild).toHaveTextContent('...');
+    const paymentsCard = screen.getByText('Payments', { exact: true }).closest('[data-slot="card"]');
+    expect(paymentsCard).toHaveTextContent('...');
+    expect(paymentsCard).toHaveTextContent('Loading...');
+  });
 });
