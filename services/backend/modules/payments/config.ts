@@ -121,6 +121,11 @@ export const PAYMENT_PLAN_KEYS = Object.keys(PAYMENT_PLANS) as PaymentPlanKey[];
 /** Version 4 UUID with the RFC 4122 variant. Input must already be lowercase. */
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+/** True when the value is a lowercase version 4 UUID. Provider identifiers use this form. */
+export function isVersion4Uuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_V4.test(value);
+}
+
 function normalizeUuid(raw: string | undefined): string | null {
   const value = raw?.trim().toLowerCase() ?? '';
   return UUID_V4.test(value) ? value : null;
@@ -220,7 +225,7 @@ const MIN_WEBHOOK_SECRET_BYTES = 32;
  * The webhook receiver uses this same decoder, so both sides apply one alphabet and padding rule.
  */
 // fallow-ignore-next-line complexity
-function decodeWebhookSecret(value: string): Uint8Array<ArrayBuffer> | null {
+export function decodeWebhookSecret(value: string): Uint8Array<ArrayBuffer> | null {
   if (!value.startsWith(WEBHOOK_PREFIX)) return null;
   const match = WEBHOOK_BASE64.exec(value.slice(WEBHOOK_PREFIX.length));
   if (!match) return null;
