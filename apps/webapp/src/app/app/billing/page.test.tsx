@@ -40,15 +40,30 @@ describe('BillingPage', () => {
   });
 
   it.each([
-    ['past_due', 'past_due', 'Past due'],
-    ['active', 'paused', 'Paused'],
-    ['incomplete', 'incomplete', 'Incomplete'],
-    ['expired', 'incomplete_expired', 'Expired'],
-  ] as const)('does not show renewal for %s', async (status, providerStatus, label) => {
-    mocks.subscription = { planKey: 'basic', status, providerStatus, currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+    ['past_due', 'past_due', 'Past due', null, null],
+    ['active', 'paused', 'Paused', null, null],
+    ['incomplete', 'incomplete', 'Incomplete', null, null],
+    ['canceled', 'canceled', 'Canceled', Date.UTC(2027, 2, 4), 'Access ended'],
+  ] as const)('applies the date rule for %s', async (status, providerStatus, label, endedAt, dateLabel) => {
+    mocks.subscription = { planKey: 'basic', status, providerStatus, currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt, cancelAtPeriodEnd: false, canStartCheckout: false };
     render(<BillingPage />);
     expect(await screen.findByText(label)).toBeInTheDocument();
     expect(screen.queryByText('Next renewal')).not.toBeInTheDocument();
+    if (dateLabel) {
+      expect(screen.getByText(dateLabel)).toBeInTheDocument();
+      expect(screen.getByText('Mar 4, 2027')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('Access ends')).not.toBeInTheDocument();
+      expect(screen.queryByText('Access ended')).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows the trial renewal date', async () => {
+    mocks.subscription = { planKey: 'pro', status: 'trialing', providerStatus: 'trialing', currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+    render(<BillingPage />);
+    expect(await screen.findByText('Trialing')).toBeInTheDocument();
+    expect(screen.getByText('Next renewal')).toBeInTheDocument();
+    expect(screen.getByText('Mar 4, 2027')).toBeInTheDocument();
   });
 
   it('offers a restart link for an expired subscription that can restart checkout', async () => {
@@ -65,5 +80,17 @@ describe('BillingPage', () => {
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Manage subscription' }));
     expect(mocks.portal).toHaveBeenCalledTimes(1);
     expect(mocks.assign).toHaveBeenCalledWith('https://portal.example');
+  });
+
+  it('shows portal failures inline and re-enables the action', async () => {
+    mocks.subscription = { planKey: 'basic', status: 'active', providerStatus: 'active', currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+    mocks.portal.mockRejectedValue(new Error('private backend detail'));
+    render(<BillingPage />);
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: 'Manage subscription' });
+    await user.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open billing. Please try again.');
+    expect(button).toBeEnabled();
+    expect(mocks.portal).toHaveBeenCalledTimes(1);
   });
 });
