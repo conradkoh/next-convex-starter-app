@@ -16,6 +16,8 @@ export interface AppInfo {
     hasClientId: boolean;
     hasClientSecret: boolean;
   };
+  paymentsAvailable: boolean;
+  paymentsDetails: { status: 'disabled' | 'unconfigured' | 'enabled'; killSwitchOn: boolean };
 }
 
 /**
