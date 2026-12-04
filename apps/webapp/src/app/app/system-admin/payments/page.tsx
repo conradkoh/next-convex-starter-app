@@ -107,7 +107,7 @@ export default function PaymentsAdminPage() {
       </div>
     );
   if (!appInfo?.paymentsDetails || appInfo.paymentsDetails.killSwitchOn) return <LockedState />;
-  return <PaymentsConfigPanel />;
+  return <PolarConfigForm />;
 }
 
 function LockedState() {
@@ -145,7 +145,7 @@ function LockedState() {
   );
 }
 
-function PaymentsConfigPanel() {
+function PolarConfigForm() {
   const query = useSessionQuery(api.system.payments.polar.getConfig);
   const save = useSessionMutation(api.system.payments.polar.updateConfig);
   const toggle = useSessionMutation(api.system.payments.polar.toggleEnabled);

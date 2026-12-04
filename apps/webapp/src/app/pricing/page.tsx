@@ -15,7 +15,10 @@ import { useAppInfo, useGoogleAuthAvailable, usePaymentsAvailable } from '@/modu
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { PaymentsUnavailableCard } from '@/modules/payments/PaymentsUnavailableCard';
 import { PlanCard, type PlanAction } from '@/modules/payments/PlanCard';
-import { useCurrentSubscription } from '@/modules/payments/useCurrentSubscription';
+import {
+  useCurrentSubscription,
+  type CurrentSubscription,
+} from '@/modules/payments/useCurrentSubscription';
 
 export default function PricingPage() {
   const { isLoading: appInfoLoading } = useAppInfo();
@@ -176,27 +179,48 @@ export default function PricingPage() {
                 </AlertDescription>
               </Alert>
             )}
-          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-3 lg:gap-4">
-            {(Object.keys(PAYMENT_PLANS) as PaymentPlanKey[]).map((planKey) => (
-              <PlanCard
-                key={planKey}
-                planKey={planKey}
-                name={PAYMENT_PLANS[planKey].name}
-                amountCents={PAYMENT_PLANS[planKey].amountCents}
-                description={PAYMENT_PLANS[planKey].description}
-                isCurrent={hasNonTerminal && subscription?.planKey === planKey}
-                action={resolvePlanAction(planKey)}
-                statusMessage={checkoutError?.planKey === planKey ? checkoutError.message : null}
-                manageHref={
-                  checkoutError?.planKey === planKey && checkoutError.showManage
-                    ? '/app/billing'
-                    : undefined
-                }
-              />
-            ))}
-          </div>
+          <PlanGrid
+            hasNonTerminal={hasNonTerminal}
+            subscription={subscription}
+            resolvePlanAction={resolvePlanAction}
+            checkoutError={checkoutError}
+          />
         </>
       )}
+    </div>
+  );
+}
+
+function PlanGrid({
+  hasNonTerminal,
+  subscription,
+  resolvePlanAction,
+  checkoutError,
+}: {
+  hasNonTerminal: boolean;
+  subscription: CurrentSubscription | null;
+  resolvePlanAction: (planKey: PaymentPlanKey) => PlanAction;
+  checkoutError: { planKey: PaymentPlanKey; message: string; showManage: boolean } | null;
+}) {
+  return (
+    <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-3 lg:gap-4">
+      {(Object.keys(PAYMENT_PLANS) as PaymentPlanKey[]).map((planKey) => (
+        <PlanCard
+          key={planKey}
+          planKey={planKey}
+          name={PAYMENT_PLANS[planKey].name}
+          amountCents={PAYMENT_PLANS[planKey].amountCents}
+          description={PAYMENT_PLANS[planKey].description}
+          isCurrent={hasNonTerminal && subscription?.planKey === planKey}
+          action={resolvePlanAction(planKey)}
+          statusMessage={checkoutError?.planKey === planKey ? checkoutError.message : null}
+          manageHref={
+            checkoutError?.planKey === planKey && checkoutError.showManage
+              ? '/app/billing'
+              : undefined
+          }
+        />
+      ))}
     </div>
   );
 }

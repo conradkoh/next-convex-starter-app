@@ -17,7 +17,10 @@ import { useAuthState } from '@/modules/auth/AuthProvider';
 import { describeSubscription } from '@/modules/payments/format';
 import { PaymentsUnavailableCard } from '@/modules/payments/PaymentsUnavailableCard';
 import { SubscriptionStatusCard } from '@/modules/payments/SubscriptionStatusCard';
-import { useCurrentSubscription } from '@/modules/payments/useCurrentSubscription';
+import {
+  useCurrentSubscription,
+  type CurrentSubscription,
+} from '@/modules/payments/useCurrentSubscription';
 
 export default function BillingPage() {
   return (
@@ -71,54 +74,89 @@ function BillingContent() {
         </p>
       </header>
       <div className="mt-6">
-        {isLoading ? (
-          <BillingSkeleton />
-        ) : unavailable ? (
-          <PaymentsUnavailableCard
-            title="Billing is not available"
-            description="Payments are not configured for this deployment."
-            action={{ href: '/app', label: 'Back to dashboard' }}
-          />
-        ) : waiting ? (
-          <Card>
-            <CardContent className="flex flex-col items-start gap-3 pt-6">
-              <div className="flex items-center gap-2" role="status" aria-live="polite">
-                <Loader2
-                  className="h-4 w-4 animate-spin text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <h2 className="text-base font-medium">Waiting for payment confirmation</h2>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Polar is confirming your subscription. This page updates automatically.
-              </p>
-              <Link href="/pricing" className="block w-full sm:w-auto">
-                <Button variant="outline" className="w-full sm:w-auto">
-                  View plans
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : subscription ? (
-          <SubscriptionStatusCard
-            planName={PAYMENT_PLANS[subscription.planKey].name}
-            presentation={describeSubscription(subscription)}
-            isManaging={isManaging}
-            manageError={manageError}
-            onManage={() => void handleManage()}
-            restartHref={
-              subscription.status === 'expired' && subscription.canStartCheckout
-                ? '/pricing'
-                : undefined
-            }
-          />
-        ) : (
-          <NoSubscriptionCard isAnonymous={isAnonymous} />
-        )}
+        <BillingStates
+          isLoading={isLoading}
+          unavailable={unavailable}
+          waiting={waiting}
+          subscription={subscription}
+          isAnonymous={isAnonymous}
+          isManaging={isManaging}
+          manageError={manageError}
+          onManage={() => void handleManage()}
+        />
       </div>
     </div>
   );
 }
+
+function BillingStates({
+  isLoading,
+  unavailable,
+  waiting,
+  subscription,
+  isAnonymous,
+  isManaging,
+  manageError,
+  onManage,
+}: {
+  isLoading: boolean;
+  unavailable: boolean;
+  waiting: boolean;
+  subscription: CurrentSubscription | null;
+  isAnonymous: boolean;
+  isManaging: boolean;
+  manageError: string | null;
+  onManage: () => void;
+}) {
+  if (isLoading) return <BillingSkeleton />;
+  if (unavailable) {
+    return (
+      <PaymentsUnavailableCard
+        title="Billing is not available"
+        description="Payments are not configured for this deployment."
+        action={{ href: '/app', label: 'Back to dashboard' }}
+      />
+    );
+  }
+  if (waiting) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-3 pt-6">
+          <div className="flex items-center gap-2" role="status" aria-live="polite">
+            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+            <h2 className="text-base font-medium">Waiting for payment confirmation</h2>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Polar is confirming your subscription. This page updates automatically.
+          </p>
+          <Link href="/pricing" className="block w-full sm:w-auto">
+            <Button variant="outline" className="w-full sm:w-auto">
+              View plans
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (subscription) {
+    return (
+      <SubscriptionStatusCard
+        planName={PAYMENT_PLANS[subscription.planKey].name}
+        presentation={describeSubscription(subscription)}
+        isManaging={isManaging}
+        manageError={manageError}
+        onManage={onManage}
+        restartHref={
+          subscription.status === 'expired' && subscription.canStartCheckout
+            ? '/pricing'
+            : undefined
+        }
+      />
+    );
+  }
+  return <NoSubscriptionCard isAnonymous={isAnonymous} />;
+}
+
 function NoSubscriptionCard({ isAnonymous }: { isAnonymous: boolean }) {
   return (
     <Card>
