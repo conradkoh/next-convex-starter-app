@@ -59,6 +59,28 @@ async function configure() {
   return user.userId;
 }
 
+async function signedDelivery(
+  type: string,
+  object: Record<string, unknown>,
+  overrides: Record<string, unknown> = {}
+) {
+  const body = JSON.stringify(makeStripeEvent(type, object, overrides));
+  const signature = await signStripePayload(
+    `whsec_${'A'.repeat(24)}`,
+    body,
+    Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000)
+  );
+  return t.fetch(PATH, { method: 'POST', headers: { 'stripe-signature': signature }, body });
+}
+
+async function stripeWebhookRows() {
+  return t.run(async (ctx) => ({
+    subscriptions: await ctx.db.query('payment_subscriptions').collect(),
+    receipts: await ctx.db.query('payment_webhookEvents').collect(),
+    attempts: await ctx.db.query('payment_checkoutAttempts').collect(),
+  }));
+}
+
 describe('Stripe subscription webhook', () => {
   test('returns 404 when Stripe is unconfigured, disabled or payments are locked', async () => {
     const stub = stubStripeApi({});
@@ -725,6 +747,311 @@ describe('Stripe subscription webhook', () => {
       });
     } finally {
       resolveFirst();
+      stub.restore();
+    }
+  });
+
+  test('ignores foreign account and connected or organization context without writes or reads', async () => {
+    const userId = await configure();
+    const base = makeStripeSubscription({ metadata: { userId } });
+    const stub = stubStripeApi({});
+    try {
+      const foreignAccount = await signedDelivery(
+        'customer.subscription.updated',
+        base,
+        { id: 'evt_foreign_account', account: 'acct_OtherAccount001' }
+      );
+      const connectedContext = await signedDelivery(
+        'customer.subscription.updated',
+        base,
+        { id: 'evt_connected_context', context: 'acct_OtherAccount001' }
+      );
+      const organizationContext = await signedDelivery(
+        'customer.subscription.updated',
+        base,
+        { id: 'evt_organization_context', context: 'org_OtherOrganization001' }
+      );
+      expect([foreignAccount.status, connectedContext.status, organizationContext.status]).toEqual([
+        202, 202, 202,
+      ]);
+      expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+      expect(stub.calls).toEqual([]);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('ignores payment and setup checkout sessions and leaves the reservation untouched', async () => {
+    const userId = await configure();
+    const attemptId = await t.run((ctx) =>
+      ctx.db.insert('payment_checkoutAttempts', {
+        userId,
+        provider: 'stripe',
+        environment: 'sandbox',
+        organizationId: 'acct_TestAccount001',
+        planKey: 'basic',
+        catalogId: STRIPE_FIXTURE_PRICE_IDS.basic,
+        state: { phase: 'issued', checkoutId: 'cs_waiting_001', expiresAt: FIXTURE_RECEIPT_CLOCK_MS + 1_000 },
+      })
+    );
+    const stub = stubStripeApi({});
+    try {
+      const responses = await Promise.all(
+        (['payment', 'setup'] as const).map((mode, index) =>
+          signedDelivery(
+            'checkout.session.completed',
+            { object: 'checkout.session', id: 'cs_waiting_001', mode },
+            { id: `evt_non_subscription_${index}` }
+          )
+        )
+      );
+      expect(responses.map((response) => response.status)).toEqual([202, 202]);
+      const state = await stripeWebhookRows();
+      expect(state.subscriptions).toEqual([]);
+      expect(state.receipts).toEqual([]);
+      expect(state.attempts).toHaveLength(1);
+      expect(state.attempts[0]).toMatchObject({ _id: attemptId, state: { phase: 'issued', checkoutId: 'cs_waiting_001' } });
+      expect(stub.calls).toEqual([]);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('leaves unknown prices and unknown owners unmatched without receipts', async () => {
+    const userId = await configure();
+    const unknownPrice = makeStripeSubscription({
+      id: 'sub_unknown_price',
+      metadata: { userId },
+      items: {
+        object: 'list', has_more: false,
+        data: [{ quantity: 1, current_period_end: 1_799_009_000, price: {
+          id: 'price_Unmapped999', currency: 'usd', unit_amount: 1000,
+          recurring: { interval: 'month', interval_count: 1 },
+        } }],
+      },
+    });
+    const unknownOwner = makeStripeSubscription({
+      id: 'sub_unknown_owner', metadata: { userId: 'user_missing_999' },
+    });
+    let subscriptionReads = 0;
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_unknown_price`]: () => {
+        subscriptionReads += 1;
+        return Response.json(unknownPrice);
+      },
+      [`GET ${BASE}/v1/subscriptions/sub_unknown_owner`]: () => {
+        subscriptionReads += 1;
+        return Response.json(unknownOwner);
+      },
+      [`GET ${BASE}/v1/account`]: () => Response.json(makeStripeAccount()),
+    });
+    try {
+      const priceResponse = await signedDelivery('customer.subscription.created', unknownPrice, { id: 'evt_unknown_price' });
+      const ownerResponse = await signedDelivery('customer.subscription.created', unknownOwner, { id: 'evt_unknown_owner' });
+      expect([priceResponse.status, ownerResponse.status]).toEqual([202, 202]);
+      expect(subscriptionReads).toBe(2);
+      expect(stub.calls).toHaveLength(4);
+      expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('retries malformed or oversized account and subscription responses without settling checkout', async () => {
+    const userId = await configure();
+    const cases: { label: string; route: 'account' | 'subscription'; response: () => Response }[] = [
+      { label: 'account invalid JSON', route: 'account', response: () => new Response('{') },
+      { label: 'account missing field', route: 'account', response: () => Response.json({ object: 'account' }) },
+      { label: 'account oversized body', route: 'account', response: () => new Response(JSON.stringify(makeStripeAccount()) + ' '.repeat(512 * 1024)) },
+      { label: 'subscription invalid JSON', route: 'subscription', response: () => new Response('{') },
+      { label: 'subscription missing field', route: 'subscription', response: () => Response.json({ object: 'subscription', id: 'sub_fixture_001' }) },
+      { label: 'subscription oversized body', route: 'subscription', response: () => new Response(JSON.stringify(makeStripeSubscription({ metadata: { userId } })) + ' '.repeat(512 * 1024)) },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const checkoutId = `cs_malformed_${index}`;
+      await t.run((ctx) => ctx.db.insert('payment_checkoutAttempts', {
+        userId, provider: 'stripe', environment: 'sandbox', organizationId: 'acct_TestAccount001',
+        planKey: 'basic', catalogId: STRIPE_FIXTURE_PRICE_IDS.basic,
+        state: { phase: 'issued', checkoutId, expiresAt: FIXTURE_RECEIPT_CLOCK_MS + 1_000 },
+      }));
+      const accountResponse = item.route === 'account' ? item.response() : Response.json(makeStripeAccount());
+      const subscriptionResponse = item.route === 'subscription' ? item.response() : Response.json(makeStripeSubscription({ metadata: { userId } }));
+      const stub = stubStripeApi({
+        [`GET ${BASE}/v1/subscriptions/sub_fixture_001`]: subscriptionResponse,
+        [`GET ${BASE}/v1/account`]: accountResponse,
+      });
+      try {
+        const response = await signedDelivery('checkout.session.completed', {
+          object: 'checkout.session', id: checkoutId, mode: 'subscription',
+          subscription: 'sub_fixture_001', customer: 'cus_fixture_001',
+          client_reference_id: userId, metadata: { userId },
+        }, { id: `evt_malformed_${index}` });
+        expect(response.status, item.label).toBe(503);
+        const state = await stripeWebhookRows();
+        expect(state.subscriptions, item.label).toEqual([]);
+        expect(state.receipts, item.label).toEqual([]);
+        expect(state.attempts, item.label).toHaveLength(index + 1);
+        expect(state.attempts.find((attempt) => attempt.state.phase === 'issued' && attempt.state.checkoutId === checkoutId), item.label).toBeDefined();
+        expect(stub.calls, item.label).toHaveLength(2);
+      } finally {
+        stub.restore();
+      }
+    }
+  });
+
+  test('retries Stripe 429 and subscription 404 without receipt or projection writes', async () => {
+    const userId = await configure();
+    for (const [index, status] of [429, 404].entries()) {
+      const subId = `sub_retry_${status}`;
+      const stub = stubStripeApi({
+        [`GET ${BASE}/v1/subscriptions/${subId}`]: new Response(null, { status }),
+        [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+      });
+      try {
+        const response = await signedDelivery(
+          'customer.subscription.deleted',
+          makeStripeSubscription({ id: subId, metadata: { userId } }),
+          { id: `evt_retry_${index}` }
+        );
+        expect(response.status).toBe(503);
+        expect(stub.calls).toHaveLength(2);
+        expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+      } finally {
+        stub.restore();
+      }
+    }
+  });
+
+  test('rejects an account response for a different configured account without writes', async () => {
+    const userId = await configure();
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_fixture_001`]: Response.json(makeStripeSubscription({ metadata: { userId } })),
+      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount('acct_WrongAccount001')),
+    });
+    try {
+      const response = await signedDelivery('customer.subscription.updated', makeStripeSubscription({ metadata: { userId } }), { id: 'evt_account_mismatch' });
+      expect(response.status).toBe(503);
+      expect(stub.calls).toHaveLength(2);
+      expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('returns 503 when configuration changes during authoritative reads', async () => {
+    const userId = await configure();
+    let changed = false;
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_fixture_001`]: async () => {
+        if (!changed) {
+          changed = true;
+          await t.run(async (ctx) => {
+            const config = await ctx.db.query('payment_providerConfigs')
+              .withIndex('by_provider', (q) => q.eq('provider', 'stripe')).unique();
+            if (!config) throw new Error('Stripe config missing');
+            await ctx.db.patch('payment_providerConfigs', config._id, { revision: config.revision + 1 });
+          });
+        }
+        return Response.json(makeStripeSubscription({ metadata: { userId } }));
+      },
+      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+    });
+    try {
+      const response = await signedDelivery('customer.subscription.updated', makeStripeSubscription({ metadata: { userId } }), { id: 'evt_revision_changed' });
+      expect(response.status).toBe(503);
+      expect(changed).toBe(true);
+      expect(stub.calls).toHaveLength(2);
+      expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('reconciles deleted events only after the provider confirms a terminal snapshot', async () => {
+    const userId = await configure();
+    const terminal = makeStripeSubscription({
+      id: 'sub_deleted_terminal', status: 'canceled', ended_at: 1_799_000_000,
+      metadata: { userId },
+    });
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_deleted_terminal`]: Response.json(terminal),
+      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+    });
+    try {
+      const response = await signedDelivery('customer.subscription.deleted', terminal, { id: 'evt_deleted_terminal' });
+      expect(response.status).toBe(204);
+      expect(stub.calls).toHaveLength(2);
+      const state = await stripeWebhookRows();
+      expect(state.subscriptions).toHaveLength(1);
+      expect(state.subscriptions[0]).toMatchObject({ providerStatus: 'canceled', status: 'expired', priority: 0, revoked: true });
+      expect(state.receipts).toHaveLength(1);
+      expect(state.receipts[0]).toMatchObject({ webhookId: 'evt_deleted_terminal', outcome: 'accepted' });
+      expect(state.attempts).toEqual([]);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('retries deleted events when the authoritative provider snapshot still reports active', async () => {
+    const userId = await configure();
+    const active = makeStripeSubscription({ id: 'sub_deleted_lag', metadata: { userId } });
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_deleted_lag`]: Response.json(active),
+      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+    });
+    try {
+      const response = await signedDelivery('customer.subscription.deleted', active, { id: 'evt_deleted_lag' });
+      expect(response.status).toBe(503);
+      expect(stub.calls).toHaveLength(2);
+      expect(await stripeWebhookRows()).toEqual({ subscriptions: [], receipts: [], attempts: [] });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test.each([
+    ['different session ID', 'cs_another_session', 'acct_TestAccount001'],
+    ['different user', 'cs_exact_session', 'acct_TestAccount001'],
+    ['different scope', 'cs_exact_session', 'acct_OtherAccount001'],
+  ] as const)('does not settle a reservation after a %s mismatch', async (label, checkoutId, account) => {
+    const userId = await configure();
+    const sessionOwner = label === 'different user' ? (await seedFullSession(t, 'user')).userId : userId;
+    await t.run((ctx) => ctx.db.insert('payment_checkoutAttempts', {
+      userId,
+      provider: 'stripe',
+      environment: 'sandbox',
+      organizationId: account,
+      planKey: 'basic',
+      catalogId: STRIPE_FIXTURE_PRICE_IDS.basic,
+      state: { phase: 'issued', checkoutId: 'cs_exact_session', expiresAt: FIXTURE_RECEIPT_CLOCK_MS + 1_000 },
+    }));
+    const session = {
+      object: 'checkout.session', id: checkoutId, mode: 'subscription',
+      subscription: 'sub_settlement_mismatch', customer: 'cus_fixture_001',
+      client_reference_id: sessionOwner, metadata: { userId: sessionOwner },
+    };
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_settlement_mismatch`]: Response.json(
+        makeStripeSubscription({ id: 'sub_settlement_mismatch', metadata: { userId } })
+      ),
+      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+    });
+    try {
+      const response = await signedDelivery('checkout.session.completed', session, { id: `evt_settlement_${label.replaceAll(' ', '_')}` });
+      expect(response.status).toBe(label === 'different user' ? 202 : 204);
+      expect(stub.calls).toHaveLength(2);
+      const state = await stripeWebhookRows();
+      expect(state.attempts).toHaveLength(1);
+      expect(state.attempts[0]).toMatchObject({ userId, organizationId: account, state: { phase: 'issued', checkoutId: 'cs_exact_session' } });
+      if (label === 'different user') {
+        expect(state.subscriptions).toEqual([]);
+        expect(state.receipts).toEqual([]);
+      } else {
+        expect(state.subscriptions).toHaveLength(1);
+        expect(state.receipts).toHaveLength(1);
+        expect(state.receipts[0].outcome).toBe('accepted');
+      }
+    } finally {
       stub.restore();
     }
   });
