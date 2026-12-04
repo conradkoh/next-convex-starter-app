@@ -173,16 +173,16 @@ const MAX_ORIGIN_LENGTH = 512;
 const MAX_SECRET_LENGTH = 512;
 
 /**
- * Raw origin form. Matches scheme, host, optional port, and one optional trailing slash.
- * Checked before URL parsing, because URL parsing removes empty markers and path segments.
+ * Raw origin delimiters. Captures the authority after `scheme://`, then one optional trailing slash.
+ * Checked before URL parsing, because URL parsing removes empty delimiters and dot path segments.
  */
-const RAW_ORIGIN =
-  /^(https?):\/\/((?:\[[0-9a-f:.]+\])|(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*))(?::(\d{1,5}))?\/?$/i;
+const RAW_ORIGIN = /^https?:\/\/([^/?#@\\\s\p{Cc}]+)\/?$/iu;
 const LOCAL_SANDBOX_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * Returns the canonical `url.origin`, or null when the raw form is unsafe.
- * HTTP is allowed only for sandbox local hosts.
+ * HTTP is allowed only for sandbox local hosts. The raw host is matched, not the parsed host,
+ * so shorthand, encoded, and expanded loopback aliases stay outside the allowlist.
  */
 // fallow-ignore-next-line complexity
 function normalizeAppOrigin(
@@ -191,15 +191,16 @@ function normalizeAppOrigin(
 ): string | null {
   const value = raw?.trim() ?? '';
   if (!value || value.length > MAX_ORIGIN_LENGTH) return null;
-  const match = RAW_ORIGIN.exec(value);
-  if (!match) return null;
-  const scheme = (match[1] ?? '').toLowerCase();
-  const host = (match[2] ?? '').toLowerCase();
-  if (scheme === 'http' && !(environment === 'sandbox' && LOCAL_SANDBOX_HOSTS.has(host))) {
-    return null;
-  }
+  const authority = RAW_ORIGIN.exec(value)?.[1];
+  if (!authority || authority.endsWith(':')) return null;
+
   try {
-    return new URL(value).origin;
+    const url = new URL(value);
+    if (url.protocol === 'http:') {
+      const host = authority.replace(/:\d+$/, '').toLowerCase();
+      if (environment !== 'sandbox' || !LOCAL_SANDBOX_HOSTS.has(host)) return null;
+    }
+    return url.origin;
   } catch {
     return null;
   }

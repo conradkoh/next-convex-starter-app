@@ -503,14 +503,20 @@ describe('configuration validation', () => {
     }
   });
 
-  test('stores the canonical origin', async () => {
+  test.each([
+    ['  HTTPS://App.Example.test/  ', 'https://app.example.test'],
+    ['https://bücher.example/', 'https://xn--bcher-kva.example'],
+    ['https://App.Example.test./', 'https://app.example.test.'],
+    ['https://app.example.test:00008443/', 'https://app.example.test:8443'],
+    ['https://app.example.test:00000443/', 'https://app.example.test'],
+  ])('stores the canonical origin for input %j', async (appOrigin, canonical) => {
     openDeployment();
     const { sessionId } = await seedFullSession(t, 'system_admin');
 
-    await saveConfig(sessionId, { appOrigin: '  HTTPS://App.Example.test/  ' });
+    await saveConfig(sessionId, { appOrigin });
 
     const result = await t.query(api.system.payments.polar.getConfig, { sessionId });
-    expect(result.config?.appOrigin).toBe('https://app.example.test');
+    expect(result.config?.appOrigin).toBe(canonical);
   });
 
   test('rejects origins with a path, query, fragment, credentials, or an unsafe scheme', async () => {
@@ -527,6 +533,15 @@ describe('configuration validation', () => {
       'ftp://app.example.test',
       'http://app.example.test',
       `https://${'a'.repeat(510)}.test`,
+      'https://@app.example.test',
+      'https://app.example.test/.',
+      'https://app.example.test/%2e',
+      'https://app.example.test#',
+      'https://app.example.test:\t8080',
+      'https://app.example.test:65536',
+      'http://127.1',
+      'http://[0:0:0:0:0:0:0:1]',
+      'http://localhost.',
     ];
 
     for (const appOrigin of badOrigins) {
@@ -536,23 +551,44 @@ describe('configuration validation', () => {
     }
   });
 
-  test('allows HTTP only for sandbox local hosts', async () => {
+  test.each(['https://app.example.test:', 'https://app.example.test:/'])(
+    'rejects an empty port in origin %j without saving',
+    async (appOrigin) => {
+      openDeployment();
+      const { sessionId } = await seedFullSession(t, 'system_admin');
+
+      await expect(saveConfig(sessionId, { appOrigin })).rejects.toMatchObject({
+        data: { code: 'INVALID_INPUT', details: { field: 'appOrigin' } },
+      });
+      expect(await readConfigRow()).toBeNull();
+    }
+  );
+
+  test('allows HTTP only for the three sandbox local hosts', async () => {
     openDeployment();
     const { sessionId } = await seedFullSession(t, 'system_admin');
 
-    await saveConfig(sessionId, { appOrigin: 'http://localhost:3000/' });
-    let result = await t.query(api.system.payments.polar.getConfig, { sessionId });
-    expect(result.config?.appOrigin).toBe('http://localhost:3000');
+    const allowed = [
+      ['http://localhost:3000/', 'http://localhost:3000'],
+      ['http://127.0.0.1:3000', 'http://127.0.0.1:3000'],
+      ['http://[::1]:3000/', 'http://[::1]:3000'],
+    ] as const;
+    for (const [appOrigin, canonical] of allowed) {
+      await saveConfig(sessionId, { appOrigin }, await currentRevision());
+      const result = await t.query(api.system.payments.polar.getConfig, { sessionId });
+      expect(result.config?.appOrigin).toBe(canonical);
+    }
 
     await expect(
       saveConfig(
         sessionId,
         { environment: 'production', appOrigin: 'http://localhost:3000' },
-        (await currentRevision()) as string
+        await currentRevision()
       )
     ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT', details: { field: 'appOrigin' } } });
-    result = await t.query(api.system.payments.polar.getConfig, { sessionId });
+    const result = await t.query(api.system.payments.polar.getConfig, { sessionId });
     expect(result.config?.environment).toBe('sandbox');
+    expect(result.config?.appOrigin).toBe('http://[::1]:3000');
   });
 
   test('rejects malformed access tokens', async () => {
