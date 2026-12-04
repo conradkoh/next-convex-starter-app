@@ -209,6 +209,8 @@ export async function reconcileStripeSnapshot(
   const userId = await resolveOwner(ctx, paymentScope, canonical, row);
   const planKey = retainPlan(config, row, snapshot.productId);
   if (!userId || !planKey) return 'unmatched';
+  const eventUs = notice.createdSeconds * 1_000_000;
+  if (!Number.isSafeInteger(eventUs)) return 'unmatched';
   const newest = row ? await findNewestCursor(ctx, row._id) : null;
   if ((newest?._id ?? null) !== fence) return 'busy';
   const terminal =
@@ -234,8 +236,6 @@ export async function reconcileStripeSnapshot(
     terminal
   );
   const providerRevisionUs = (newest?.cursor?.providerRevisionUs ?? 0) + 1;
-  const eventUs = notice.createdSeconds * 1_000_000;
-  if (!Number.isSafeInteger(eventUs)) return 'unmatched';
   await insertReceipt(ctx, paymentScope, notice.webhookId, 'accepted', {
     subscription: subscriptionId,
     providerRevisionUs,

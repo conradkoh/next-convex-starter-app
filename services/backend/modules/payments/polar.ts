@@ -418,18 +418,6 @@ function portalUrl(
   return matches ? hostedUrl(body.customer_portal_url) : null;
 }
 
-/**
- * Creates one hosted checkout for the selected plan. The product, price, and customer
- * come from server-owned values. Returns only the URL. Makes one provider attempt.
- */
-export async function createPolarCheckout(
-  config: CheckoutConfig,
-  input: { planKey: PaymentPlanKey; userId: string; email: string }
-): Promise<{ url: string }> {
-  const hosted = await createPolarHostedCheckout(config, input);
-  return { url: hosted.url };
-}
-
 /** Creates a Polar checkout and returns the durable provider ID and expiry. */
 export async function createPolarHostedCheckout(
   config: CheckoutConfig,
@@ -454,9 +442,8 @@ export async function createPolarHostedCheckout(
   if (typeof checkoutId !== 'string' || checkoutId.length === 0 || checkoutId.length > 100) {
     throw providerError('provider_response');
   }
-  const parsedExpiry = typeof outcome.body.expires_at === 'string'
-    ? Date.parse(outcome.body.expires_at)
-    : Number.NaN;
+  const parsedExpiry =
+    typeof outcome.body.expires_at === 'string' ? Date.parse(outcome.body.expires_at) : Number.NaN;
   return {
     url,
     checkoutId,
@@ -477,7 +464,8 @@ export async function readPolarCheckout(
     body.organization_id !== config.organizationId ||
     body.product_id !== input.catalogId ||
     body.external_customer_id !== input.userId
-  ) return { kind: 'pending' };
+  )
+    return { kind: 'pending' };
   if (body.status === 'open') {
     const url = hostedUrl(body.url);
     return url ? { kind: 'open', url } : { kind: 'pending' };

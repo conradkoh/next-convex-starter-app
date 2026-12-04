@@ -22,7 +22,6 @@ export function getAttempt(ctx: QueryCtx | MutationCtx, userId: Id<'users'>) {
 }
 
 /** Retire only the issued reservation for the exact completed provider session and scope. */
-// fallow-ignore-next-line complexity
 export async function settleCompletedCheckout(
   ctx: MutationCtx,
   args: { userId: Id<'users'>; scope: PaymentScope; checkoutId: string }

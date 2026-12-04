@@ -65,14 +65,18 @@ export const prepareEvent = internalQuery({
     webhookId: v.string(),
     subscriptionId: v.string(),
   },
-  // fallow-ignore-next-line complexity
   handler: async (
     ctx,
     args
   ): Promise<
     | { kind: 'duplicate' }
     | { kind: 'config_changed' }
-    | { kind: 'ready'; fence: Id<'payment_webhookEvents'> | null; config: ActivePaymentsConfig }
+    | {
+        kind: 'ready';
+        fence: Id<'payment_webhookEvents'> | null;
+        config: ActivePaymentsConfig;
+        knownPriceId: string | null;
+      }
   > => {
     requirePaymentsSetupEnabled();
     const config = await getReadyProviderConfig(ctx, 'stripe');
@@ -82,7 +86,12 @@ export const prepareEvent = internalQuery({
     if (await findReceipt(ctx, paymentScope, args.webhookId)) return { kind: 'duplicate' };
     const row = await findSubscription(ctx, paymentScope, args.subscriptionId);
     const cursor = row ? await findNewestCursor(ctx, row._id) : null;
-    return { kind: 'ready', fence: cursor?._id ?? null, config };
+    return {
+      kind: 'ready',
+      fence: cursor?._id ?? null,
+      config,
+      knownPriceId: row?.productId ?? null,
+    };
   },
 });
 
@@ -136,7 +145,12 @@ export const receive = httpAction(async (ctx, request): Promise<Response> => {
   let prepared:
     | { kind: 'duplicate' }
     | { kind: 'config_changed' }
-    | { kind: 'ready'; fence: Id<'payment_webhookEvents'> | null; config: ActivePaymentsConfig };
+    | {
+        kind: 'ready';
+        fence: Id<'payment_webhookEvents'> | null;
+        config: ActivePaymentsConfig;
+        knownPriceId: string | null;
+      };
   try {
     prepared = await ctx.runQuery(internal.stripeWebhook.prepareEvent, {
       configId: verification.configId,
@@ -149,7 +163,11 @@ export const receive = httpAction(async (ctx, request): Promise<Response> => {
   }
   if (prepared.kind === 'duplicate') return bodyless(204);
   if (prepared.kind === 'config_changed') return bodyless(503);
-  const read = await readStripeSubscriptionSnapshot(prepared.config, parsed.notice);
+  const read = await readStripeSubscriptionSnapshot(
+    prepared.config,
+    parsed.notice,
+    prepared.knownPriceId ?? undefined
+  );
   if (read.kind === 'retryable') return bodyless(503);
   if (read.kind === 'unmatched') return bodyless(202);
   let result: {

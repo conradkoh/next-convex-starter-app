@@ -1,11 +1,11 @@
 // fallow-ignore-file unused-file
-import type { StripeEnvironment } from './config/paymentProviders';
+import type { PaymentEnvironment } from './modules/payments/config';
 
-export const STRIPE_FIXTURE_ACCOUNT_IDS: Record<StripeEnvironment, string> = {
+export const STRIPE_FIXTURE_ACCOUNT_IDS: Record<PaymentEnvironment, string> = {
   sandbox: 'acct_TestAccount001',
   production: 'acct_LiveAccount002',
 };
-export const STRIPE_FIXTURE_KEYS: Record<StripeEnvironment, string> = {
+export const STRIPE_FIXTURE_KEYS: Record<PaymentEnvironment, string> = {
   sandbox: 'sk_test_fixture_key_0001',
   production: 'sk_live_fixture_key_0002',
 };

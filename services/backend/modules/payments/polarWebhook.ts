@@ -100,7 +100,6 @@ const WEBHOOK_ID = /^[\x21-\x7e]{1,200}$/;
 const DECIMAL_SECONDS = /^\d+$/;
 
 /** Checks the signing headers that are not part of the signature itself. */
-// fallow-ignore-next-line complexity
 function readSigningHeaders(request: Request): {
   webhookId: string;
   timestamp: string;
@@ -128,13 +127,11 @@ function isFreshTimestamp(timestamp: string): boolean {
  * Reads the raw body through a stream. Returns 413 above the limit and 400 on a stream failure.
  * The reader is cancelled as soon as the limit is exceeded.
  */
-// fallow-ignore-next-line complexity
 async function readRawBody(request: Request): Promise<Uint8Array | 400 | 413> {
   return readBoundedBody(request, MAX_BODY_BYTES);
 }
 
 /** Decodes one `v1,<base64>` candidate into 32 signature bytes. Other candidates return null. */
-// fallow-ignore-next-line complexity
 function decodeCandidate(candidate: string): Uint8Array<ArrayBuffer> | null {
   if (!candidate.startsWith('v1,')) return null;
   const encoded = candidate.slice(3);
@@ -155,7 +152,6 @@ function decodeCandidate(candidate: string): Uint8Array<ArrayBuffer> | null {
  * Verifies Standard Webhooks HMAC-SHA256 over the exact header prefix and body bytes.
  * Accepts when any space-separated `v1` candidate verifies. Other versions are ignored.
  */
-// fallow-ignore-next-line complexity
 async function verifySignature(
   input: { webhookId: string; timestamp: string; signature: string; body: Uint8Array },
   webhookSecret: string

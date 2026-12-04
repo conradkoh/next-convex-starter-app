@@ -114,7 +114,6 @@ type Projection = {
 type Tuple = [number, number, number, string];
 
 /** Compares two ordering tuples. Negative when `a` is older than `b`. */
-// fallow-ignore-next-line complexity
 function compareTuples(a: Tuple, b: Tuple): number {
   const numeric = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
   if (numeric !== 0) return numeric;
@@ -128,7 +127,6 @@ function compareTuples(a: Tuple, b: Tuple): number {
  * Resolves the owner. Both references must agree when both are present. Two absent
  * references use only the known owner of the same customer. Returns null when unresolved.
  */
-// fallow-ignore-next-line complexity
 function resolveOwnerId(
   ctx: MutationCtx,
   event: SubscriptionEvent,
@@ -157,7 +155,6 @@ type PaymentScope = ReturnType<typeof scope>;
  * Returns the owner for this event, or null when the owner cannot be trusted. Checks the
  * user type, the existing owner, and the customer's owner in the scope.
  */
-// fallow-ignore-next-line complexity
 async function ownerFor(
   ctx: MutationCtx,
   paymentScope: PaymentScope,

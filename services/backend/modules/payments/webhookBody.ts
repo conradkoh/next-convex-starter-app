@@ -8,7 +8,6 @@ export type WebhookRead<T> =
 export type RawBodyResult = Uint8Array | 400 | 413;
 
 /** Read one stream without retaining more than its configured byte limit. */
-// fallow-ignore-next-line complexity
 export async function readBoundedStream(
   stream: ReadableStream<Uint8Array> | null,
   limit: number

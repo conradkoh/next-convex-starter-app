@@ -22,7 +22,6 @@ type SendOutcome =
 
 const RETRY_AFTER_MAX_MS = 3_600_000;
 
-// fallow-ignore-next-line complexity
 async function readBodyPrefix(response: Response, limit: number): Promise<string | undefined> {
   const reader = response.body?.getReader();
   if (!reader) return '';
@@ -135,7 +134,8 @@ async function sendStripe(
 // fallow-ignore-next-line complexity
 export async function readStripeSubscriptionSnapshot(
   config: ActivePaymentsConfig,
-  notice: StripeNotice
+  notice: StripeNotice,
+  knownPriceFallback?: string
 ): Promise<
   { kind: 'snapshot'; snapshot: StripeSnapshot } | { kind: 'unmatched' } | { kind: 'retryable' }
 > {
@@ -159,6 +159,7 @@ export async function readStripeSubscriptionSnapshot(
     customerId: notice.customerId,
     environment: config.environment,
     priceIds: config.productIds,
+    knownPriceFallback,
   });
   if (!decoded) return { kind: 'retryable' };
   if ('kind' in decoded) return { kind: 'unmatched' };
@@ -184,7 +185,6 @@ export async function readStripeSubscriptionSnapshot(
   return { kind: 'snapshot', snapshot: decoded };
 }
 
-// fallow-ignore-next-line complexity
 function mappedStripeError(result: SendOutcome): Error {
   if (result.kind === 'unreachable') return stripeError('provider_unavailable');
   if (result.kind === 'malformed') return stripeError('provider_response');
@@ -201,7 +201,6 @@ function mappedStripeError(result: SendOutcome): Error {
   return stripeError('provider_response');
 }
 
-// fallow-ignore-next-line complexity
 function safeStripeUrl(value: unknown, hostname: string): string | null {
   if (typeof value !== 'string') return null;
   try {
@@ -276,7 +275,6 @@ function checkoutMatches(
 }
 
 /** Creates a Stripe subscription checkout after verifying the configured account. */
-// fallow-ignore-next-line complexity
 export async function createStripeCheckout(
   config: ActivePaymentsConfig,
   input: { planKey: PaymentPlanKey; userId: string; email: string; attemptId: string }
@@ -319,7 +317,6 @@ export async function createStripeCheckout(
 }
 
 /** Re-reads one checkout and returns only verified payable or terminal states. */
-// fallow-ignore-next-line complexity
 export async function readStripeCheckout(
   config: ActivePaymentsConfig,
   input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }
@@ -363,7 +360,6 @@ export async function readStripeCheckout(
   return { kind: 'pending' };
 }
 
-// fallow-ignore-next-line complexity
 function isMissingCustomer(result: Extract<SendOutcome, { kind: 'status' }>): boolean {
   if ((result.status !== 400 && result.status !== 404) || !result.errorBody) return false;
   try {
@@ -375,7 +371,6 @@ function isMissingCustomer(result: Extract<SendOutcome, { kind: 'status' }>): bo
 }
 
 /** Creates a Stripe portal session for the saved customer in the owning account. */
-// fallow-ignore-next-line complexity
 export async function createStripeCustomerSession(
   config: ActivePaymentsConfig,
   input: { customerId: string }
@@ -443,7 +438,6 @@ function issue(field: string, message: string): string {
   return `${field}: ${message}`;
 }
 
-// fallow-ignore-next-line complexity
 function statusIssue(status: number | null, field: string, providerLabel = 'Stripe'): string {
   if (status === 401) return issue(field, `${providerLabel} secret key is invalid or expired.`);
   if (status === 403)
@@ -473,7 +467,6 @@ function validPrice(body: unknown, id: string, environment: string, key: Payment
 }
 
 /** Performs read-only account and recurring-price checks. */
-// fallow-ignore-next-line complexity
 export async function testStripeConfig(
   config: Pick<NormalizedConfig, 'environment' | 'organizationId' | 'accessToken' | 'productIds'>
 ): Promise<TestResult> {
@@ -558,7 +551,6 @@ function stripeIdentifier(value: unknown, prefix: string): value is string {
   return typeof value === 'string' && value.startsWith(prefix) && value.length > prefix.length;
 }
 
-// fallow-ignore-next-line complexity
 function stripeSafeMillis(value: unknown): number | null {
   if (
     typeof value !== 'number' ||
@@ -570,8 +562,9 @@ function stripeSafeMillis(value: unknown): number | null {
   return value * 1000;
 }
 
-/** Decode the fixed catalog shape for reconciliation. @expected-unused */
+/** Decode the fixed catalog shape for reconciliation. */
 // fallow-ignore-next-line complexity
+// fallow-ignore-next-line unused-export
 export function decodeStripeSubscription(
   body: unknown,
   expected: {

@@ -36,13 +36,13 @@ async function stateFor(
     ? Boolean(
         await ctx.db
           .query('payment_subscriptions')
-          .withIndex('by_scope_subscription', (q) =>
+          .withIndex('by_scope_priority', (q) =>
             q
               .eq('provider', provider)
               .eq('environment', row.environment)
               .eq('organizationId', row.organizationId)
+              .gt('priority', 0)
           )
-          .filter((q) => q.gt(q.field('priority'), 0))
           .first()
       )
     : false;

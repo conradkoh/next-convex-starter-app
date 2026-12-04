@@ -1,6 +1,17 @@
 import type { NormalizedConfig, ActivePaymentsConfig } from './config';
-import { createPolarHostedCheckout, createPolarCustomerSession, readPolarCheckout, testPolarConfig, type TestResult } from './polar';
-import { createStripeCheckout, createStripeCustomerSession, readStripeCheckout, testStripeConfig } from './stripe';
+import {
+  createPolarHostedCheckout,
+  createPolarCustomerSession,
+  readPolarCheckout,
+  testPolarConfig,
+  type TestResult,
+} from './polar';
+import {
+  createStripeCheckout,
+  createStripeCustomerSession,
+  readStripeCheckout,
+  testStripeConfig,
+} from './stripe';
 import type { PaymentPlanKey } from '../../config/paymentPlans';
 import type { PaymentProvider } from '../../config/paymentProviders';
 
@@ -13,9 +24,18 @@ export type CheckoutInspection =
 
 export type PaymentAdapter = {
   test(config: NormalizedConfig): Promise<TestResult>;
-  createCheckout(config: ActivePaymentsConfig, input: { planKey: PaymentPlanKey; userId: string; email: string; attemptId: string }): Promise<HostedCheckout>;
-  readCheckout(config: ActivePaymentsConfig, input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }): Promise<CheckoutInspection>;
-  createCustomerSession(config: ActivePaymentsConfig, input: { customerId: string }): Promise<{ url: string }>;
+  createCheckout(
+    config: ActivePaymentsConfig,
+    input: { planKey: PaymentPlanKey; userId: string; email: string; attemptId: string }
+  ): Promise<HostedCheckout>;
+  readCheckout(
+    config: ActivePaymentsConfig,
+    input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }
+  ): Promise<CheckoutInspection>;
+  createCustomerSession(
+    config: ActivePaymentsConfig,
+    input: { customerId: string }
+  ): Promise<{ url: string }>;
 };
 
 export function paymentAdapter(provider: PaymentProvider): PaymentAdapter {

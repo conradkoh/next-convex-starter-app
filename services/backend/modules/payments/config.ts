@@ -213,7 +213,7 @@ const LOCAL_SANDBOX_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * so shorthand, encoded, and expanded loopback aliases stay outside the allowlist.
  */
 // fallow-ignore-next-line complexity
-export function normalizeAppOrigin(
+function normalizeAppOrigin(
   raw: string | undefined,
   environment: PaymentEnvironment | null
 ): string | null {
@@ -538,9 +538,7 @@ export function normalizeStripeConfig(
  * Returns the normalized configuration for a stored row, or null when it is incomplete.
  * Uses the full normalizer without a fallback, because a stored row holds its own secrets.
  */
-export function normalizeStoredConfig(
-  row: Doc<'payment_providerConfigs'>
-): NormalizedConfig | null {
+function normalizeStoredConfig(row: Doc<'payment_providerConfigs'>): NormalizedConfig | null {
   return normalizePolarStoredConfig(row);
 }
 
@@ -558,9 +556,7 @@ function normalizePolarStoredConfig(row: Doc<'payment_providerConfigs'>): Normal
   ).config;
 }
 
-export function normalizeStripeStoredConfig(
-  row: Doc<'payment_providerConfigs'>
-): NormalizedConfig | null {
+function normalizeStripeStoredConfig(row: Doc<'payment_providerConfigs'>): NormalizedConfig | null {
   if (row.provider !== 'stripe') return null;
   return normalizeStripeConfig(
     {
@@ -605,7 +601,7 @@ export function getPolarConfig(
 type RevisionSource = Pick<Doc<'payment_providerConfigs'>, '_id' | 'revision'>;
 
 /** Returns the revision token for a stored row. */
-export function revisionToken(row: RevisionSource): string {
+function revisionToken(row: RevisionSource): string {
   return `${row._id}:${row.revision}`;
 }
 

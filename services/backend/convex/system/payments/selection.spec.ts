@@ -231,13 +231,37 @@ describe('provider selection', () => {
 
   test('checks nonterminal subscriptions through the bounded scope index', async () => {
     await seedLegacyPolar();
-    const subscriptionId = await t.run(async (ctx) =>
-      ctx.db.insert('payment_subscriptions', {
+    const seededIds = await t.run(async (ctx) => {
+      const ids = [];
+      for (let index = 0; index < 24; index += 1) {
+        ids.push(
+          await ctx.db.insert('payment_subscriptions', {
+            provider: 'polar',
+            environment: 'sandbox',
+            organizationId: POLAR_ORG,
+            userId,
+            subscriptionId: `sub_fixture_${index}`,
+            productId: FIXTURE_PRODUCT_IDS.basic,
+            planKey: 'basic',
+            customerId: 'cus_fixture_001',
+            providerStatus: 'active',
+            status: 'active',
+            currentPeriodEnd: Date.now(),
+            endedAt: null,
+            cancelAtPeriodEnd: false,
+            revoked: false,
+            priority: index === 0 ? 1 : 0,
+            createdAt: 1,
+            updatedAt: 1,
+          })
+        );
+      }
+      await ctx.db.insert('payment_subscriptions', {
         provider: 'polar',
         environment: 'sandbox',
-        organizationId: POLAR_ORG,
+        organizationId: 'org_OtherScope001',
         userId,
-        subscriptionId: 'sub_fixture_001',
+        subscriptionId: 'sub_other_scope',
         productId: FIXTURE_PRODUCT_IDS.basic,
         planKey: 'basic',
         customerId: 'cus_fixture_001',
@@ -247,15 +271,16 @@ describe('provider selection', () => {
         endedAt: null,
         cancelAtPeriodEnd: false,
         revoked: false,
-        priority: 1,
+        priority: 3,
         createdAt: 1,
         updatedAt: 1,
-      })
-    );
+      });
+      return ids;
+    });
     const active = await t.query(api.system.payments.selection.getSelection, { sessionId });
     expect(active.providers.polar.hasNonterminalSubscriptions).toBe(true);
     await t.run(async (ctx) =>
-      ctx.db.patch('payment_subscriptions', subscriptionId, { priority: 0 })
+      ctx.db.patch('payment_subscriptions', seededIds[0], { priority: 0 })
     );
     const terminal = await t.query(api.system.payments.selection.getSelection, { sessionId });
     expect(terminal.providers.polar.hasNonterminalSubscriptions).toBe(false);

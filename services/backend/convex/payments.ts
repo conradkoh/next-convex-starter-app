@@ -12,7 +12,13 @@ import type { MutationCtx, QueryCtx } from './_generated/server';
 import { requireAuthUser, requireAuthUserId } from '../modules/auth/session';
 import { appError } from '../modules/errors/appError';
 import { paymentAdapter, type CheckoutInspection } from '../modules/payments/adapter';
-import { claimAttempt, getAttempt, issueAttempt, releaseClaim, replaceIssued } from '../modules/payments/checkoutAttempts';
+import {
+  claimAttempt,
+  getAttempt,
+  issueAttempt,
+  releaseClaim,
+  replaceIssued,
+} from '../modules/payments/checkoutAttempts';
 import {
   findCurrentSubscription,
   getReadyProviderConfig,
@@ -109,28 +115,50 @@ export const getBillingSubscriptions = query({
   handler: async (ctx, args): Promise<BillingSubscriptions> => {
     requirePaymentsSetupEnabled();
     const user = await requireAuthUser(ctx, args);
-    if (user.type !== 'full') throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', { reason: 'anonymous_user' });
+    if (user.type !== 'full')
+      throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
+        reason: 'anonymous_user',
+      });
     const [selection, polarRow, stripeRow, polarConfig, stripeConfig] = await Promise.all([
       readProviderSelection(ctx),
-      ctx.db.query('payment_subscriptions').withIndex('by_user_provider_priority', q => q.eq('userId', user._id).eq('provider', 'polar')).order('desc').first(),
-      ctx.db.query('payment_subscriptions').withIndex('by_user_provider_priority', q => q.eq('userId', user._id).eq('provider', 'stripe')).order('desc').first(),
+      ctx.db
+        .query('payment_subscriptions')
+        .withIndex('by_user_provider_priority', (q) =>
+          q.eq('userId', user._id).eq('provider', 'polar')
+        )
+        .order('desc')
+        .first(),
+      ctx.db
+        .query('payment_subscriptions')
+        .withIndex('by_user_provider_priority', (q) =>
+          q.eq('userId', user._id).eq('provider', 'stripe')
+        )
+        .order('desc')
+        .first(),
       getReadyProviderConfig(ctx, 'polar'),
       getReadyProviderConfig(ctx, 'stripe'),
     ]);
     const cards: BillingCard[] = [];
-    for (const [row, config] of [[polarRow, polarConfig], [stripeRow, stripeConfig]] as const) {
+    for (const [row, config] of [
+      [polarRow, polarConfig],
+      [stripeRow, stripeConfig],
+    ] as const) {
       if (!row) continue;
       cards.push({
         ...toCurrentSubscription(row),
         provider: row.provider,
         environment: row.environment,
         subscriptionRef: row._id,
-        manageAvailable: !!config && config.environment === row.environment && config.organizationId === row.organizationId,
+        manageAvailable:
+          !!config &&
+          config.environment === row.environment &&
+          config.organizationId === row.organizationId,
       });
     }
-    const rank = (provider: PaymentProvider) => provider === selection.activeProvider ? 0 : provider === 'polar' ? 1 : 2;
+    const rank = (provider: PaymentProvider) =>
+      provider === selection.activeProvider ? 0 : provider === 'polar' ? 1 : 2;
     cards.sort((a, b) => rank(a.provider) - rank(b.provider));
-    return { cards, hasBlockingSubscription: cards.some(card => !card.canStartCheckout) };
+    return { cards, hasBlockingSubscription: cards.some((card) => !card.canStartCheckout) };
   },
 });
 
@@ -140,40 +168,77 @@ async function assertCheckoutEligible(
   args: { sessionId: Infer<typeof SessionIdArg.sessionId>; planKey: string }
 ): Promise<Eligible> {
   requirePaymentsSetupEnabled();
-  if (featureFlags.disableLogin) throw appError('FEATURE_DISABLED', 'Login functionality is currently disabled');
+  if (featureFlags.disableLogin)
+    throw appError('FEATURE_DISABLED', 'Login functionality is currently disabled');
   const user = await requireAuthUser(ctx, args);
-  if (user.type !== 'full') throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', { reason: 'anonymous_user' });
+  if (user.type !== 'full')
+    throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
+      reason: 'anonymous_user',
+    });
   const selection = await readProviderSelection(ctx);
   const provider = selection.activeProvider;
   const config = provider ? await getReadyProviderConfig(ctx, provider) : null;
   if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
-  if (!isPlanKey(args.planKey)) throw appError('INVALID_INPUT', 'Choose a valid plan.', { field: 'planKey' });
+  if (!isPlanKey(args.planKey))
+    throw appError('INVALID_INPUT', 'Choose a valid plan.', { field: 'planKey' });
   const email = user.email.trim();
-  if (!email) throw appError('FORBIDDEN', 'Add an email address to your account before subscribing.', { reason: 'email_missing' });
+  if (!email)
+    throw appError('FORBIDDEN', 'Add an email address to your account before subscribing.', {
+      reason: 'email_missing',
+    });
   for (const currentProvider of ['polar', 'stripe'] as const) {
-    const current = await ctx.db.query('payment_subscriptions')
-      .withIndex('by_user_provider_priority', q => q.eq('userId', user._id).eq('provider', currentProvider))
-      .order('desc').first();
-    if (current && current.priority > 0) throw appError('CONFLICT', 'You already have an active subscription.', { reason: 'existing_subscription' });
+    const current = await ctx.db
+      .query('payment_subscriptions')
+      .withIndex('by_user_provider_priority', (q) =>
+        q.eq('userId', user._id).eq('provider', currentProvider)
+      )
+      .order('desc')
+      .first();
+    if (current && current.priority > 0)
+      throw appError('CONFLICT', 'You already have an active subscription.', {
+        reason: 'existing_subscription',
+      });
   }
   const catalogId = config.productIds[args.planKey];
   return {
     user: user as Doc<'users'> & { type: 'full' },
     config,
     selection,
-    expected: { activeProvider: config.provider, selectionRevision: selection.revision, configId: config._id, configRevision: config.revision, userId: user._id, planKey: args.planKey, catalogId, email },
+    expected: {
+      activeProvider: config.provider,
+      selectionRevision: selection.revision,
+      configId: config._id,
+      configRevision: config.revision,
+      userId: user._id,
+      planKey: args.planKey,
+      catalogId,
+      email,
+    },
   };
 }
 
 function sameFingerprint(a: CheckoutFingerprint, b: CheckoutFingerprint): boolean {
-  return a.activeProvider === b.activeProvider && a.selectionRevision === b.selectionRevision && a.configId === b.configId && a.configRevision === b.configRevision && a.userId === b.userId && a.planKey === b.planKey && a.catalogId === b.catalogId && a.email === b.email;
+  return (
+    a.activeProvider === b.activeProvider &&
+    a.selectionRevision === b.selectionRevision &&
+    a.configId === b.configId &&
+    a.configRevision === b.configRevision &&
+    a.userId === b.userId &&
+    a.planKey === b.planKey &&
+    a.catalogId === b.catalogId &&
+    a.email === b.email
+  );
 }
 
 function changedDuringRequest() {
-  return appError('CONFLICT', 'Billing settings changed. Try again.', { reason: 'context_changed' });
+  return appError('CONFLICT', 'Billing settings changed. Try again.', {
+    reason: 'context_changed',
+  });
 }
 function checkoutInProgress() {
-  return appError('CONFLICT', 'Checkout is already in progress. Try again shortly.', { reason: 'checkout_in_progress' });
+  return appError('CONFLICT', 'Checkout is already in progress. Try again shortly.', {
+    reason: 'checkout_in_progress',
+  });
 }
 
 /** Revalidates checkout eligibility, then claims or inspects the user's durable attempt. */
@@ -183,19 +248,41 @@ export const prepareCheckout = internalMutation({
     const eligible = await assertCheckoutEligible(ctx, args);
     const attempt = await getAttempt(ctx, eligible.user._id);
     if (!attempt) {
-      const claim = await claimAttempt(ctx, { userId: eligible.user._id, scope: scope(eligible.config), planKey: eligible.expected.planKey, catalogId: eligible.expected.catalogId, now: Date.now() });
+      const claim = await claimAttempt(ctx, {
+        userId: eligible.user._id,
+        scope: scope(eligible.config),
+        planKey: eligible.expected.planKey,
+        catalogId: eligible.expected.catalogId,
+        now: Date.now(),
+      });
       return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
     }
     if (attempt.state.phase === 'creating') {
       if (attempt.state.claimUntil > Date.now()) throw checkoutInProgress();
       await ctx.db.delete('payment_checkoutAttempts', attempt._id);
-      const claim = await claimAttempt(ctx, { userId: eligible.user._id, scope: scope(eligible.config), planKey: eligible.expected.planKey, catalogId: eligible.expected.catalogId, now: Date.now() });
+      const claim = await claimAttempt(ctx, {
+        userId: eligible.user._id,
+        scope: scope(eligible.config),
+        planKey: eligible.expected.planKey,
+        catalogId: eligible.expected.catalogId,
+        now: Date.now(),
+      });
       return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
     }
-    const sameTarget = attempt.provider === eligible.config.provider && attempt.environment === eligible.config.environment && attempt.organizationId === eligible.config.organizationId && attempt.planKey === eligible.expected.planKey && attempt.catalogId === eligible.expected.catalogId;
+    const sameTarget =
+      attempt.provider === eligible.config.provider &&
+      attempt.environment === eligible.config.environment &&
+      attempt.organizationId === eligible.config.organizationId &&
+      attempt.planKey === eligible.expected.planKey &&
+      attempt.catalogId === eligible.expected.catalogId;
     if (!sameTarget && attempt.state.expiresAt > Date.now()) throw checkoutInProgress();
     const oldConfig = await getReadyProviderConfig(ctx, attempt.provider);
-    if (!oldConfig || oldConfig.environment !== attempt.environment || oldConfig.organizationId !== attempt.organizationId) throw checkoutInProgress();
+    if (
+      !oldConfig ||
+      oldConfig.environment !== attempt.environment ||
+      oldConfig.organizationId !== attempt.organizationId
+    )
+      throw checkoutInProgress();
     return {
       kind: 'inspect' as const,
       ...eligible,
@@ -211,7 +298,13 @@ export const prepareCheckout = internalMutation({
 
 /** Completes a claim only if the active provider, configuration, user, plan, and email still match. */
 export const completeCheckout = internalMutation({
-  args: { ...SessionIdArg, planKey: v.string(), claimId: v.id('payment_checkoutAttempts'), expected: expectedValidator, hosted: v.object({ checkoutId: v.string(), expiresAt: v.number() }) },
+  args: {
+    ...SessionIdArg,
+    planKey: v.string(),
+    claimId: v.id('payment_checkoutAttempts'),
+    expected: expectedValidator,
+    hosted: v.object({ checkoutId: v.string(), expiresAt: v.number() }),
+  },
   handler: async (ctx, args): Promise<void> => {
     const eligible = await assertCheckoutEligible(ctx, args);
     if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
@@ -222,33 +315,79 @@ export const completeCheckout = internalMutation({
 /** Releases a matching creating claim after a failed or rejected provider call. */
 export const abandonCheckout = internalMutation({
   args: { ...SessionIdArg, claimId: v.id('payment_checkoutAttempts') },
-  handler: async (ctx, args) => { const user = await requireAuthUser(ctx, args); await releaseClaim(ctx, args.claimId, user._id); },
+  handler: async (ctx, args) => {
+    const user = await requireAuthUser(ctx, args);
+    await releaseClaim(ctx, args.claimId, user._id);
+  },
 });
 
 /** Replaces one verified expired or safely completed attempt with a fresh claim. */
 export const replaceExpiredCheckout = internalMutation({
-  args: { ...SessionIdArg, planKey: v.string(), issuedId: v.id('payment_checkoutAttempts'), expected: expectedValidator, previousConfigId: v.id('payment_providerConfigs'), previousConfigRevision: v.number(), checkoutId: v.string() },
+  args: {
+    ...SessionIdArg,
+    planKey: v.string(),
+    issuedId: v.id('payment_checkoutAttempts'),
+    expected: expectedValidator,
+    previousConfigId: v.id('payment_providerConfigs'),
+    previousConfigRevision: v.number(),
+    checkoutId: v.string(),
+  },
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
     if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
     const attempt = await ctx.db.get('payment_checkoutAttempts', args.issuedId);
-    if (!attempt || attempt.state.phase !== 'issued' || attempt.state.checkoutId !== args.checkoutId) throw changedDuringRequest();
+    if (
+      !attempt ||
+      attempt.state.phase !== 'issued' ||
+      attempt.state.checkoutId !== args.checkoutId
+    )
+      throw changedDuringRequest();
     const oldConfig = await getReadyProviderConfig(ctx, attempt.provider);
-    if (!oldConfig || oldConfig._id !== args.previousConfigId || oldConfig.revision !== args.previousConfigRevision || oldConfig.environment !== attempt.environment || oldConfig.organizationId !== attempt.organizationId) throw checkoutInProgress();
-    const claim = await replaceIssued(ctx, args.issuedId, eligible.user._id, { scope: scope(eligible.config), planKey: eligible.expected.planKey, catalogId: eligible.expected.catalogId, now: Date.now() });
+    if (
+      !oldConfig ||
+      oldConfig._id !== args.previousConfigId ||
+      oldConfig.revision !== args.previousConfigRevision ||
+      oldConfig.environment !== attempt.environment ||
+      oldConfig.organizationId !== attempt.organizationId
+    )
+      throw checkoutInProgress();
+    const claim = await replaceIssued(ctx, args.issuedId, eligible.user._id, {
+      scope: scope(eligible.config),
+      planKey: eligible.expected.planKey,
+      catalogId: eligible.expected.catalogId,
+      now: Date.now(),
+    });
     return { ...eligible, claimId: claim.claimId };
   },
 });
 
 /** Rechecks the exact issued row and current fingerprint before releasing a resumed URL. */
 export const verifyResume = internalMutation({
-  args: { ...SessionIdArg, planKey: v.string(), issuedId: v.id('payment_checkoutAttempts'), expected: expectedValidator, previousConfigId: v.id('payment_providerConfigs'), previousConfigRevision: v.number(), checkoutId: v.string() },
+  args: {
+    ...SessionIdArg,
+    planKey: v.string(),
+    issuedId: v.id('payment_checkoutAttempts'),
+    expected: expectedValidator,
+    previousConfigId: v.id('payment_providerConfigs'),
+    previousConfigRevision: v.number(),
+    checkoutId: v.string(),
+  },
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
     if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
     const attempt = await ctx.db.get('payment_checkoutAttempts', args.issuedId);
     const oldConfig = attempt ? await getReadyProviderConfig(ctx, attempt.provider) : null;
-    if (!attempt || attempt.state.phase !== 'issued' || attempt.state.checkoutId !== args.checkoutId || !oldConfig || oldConfig._id !== args.previousConfigId || oldConfig.revision !== args.previousConfigRevision || oldConfig.environment !== attempt.environment || oldConfig.organizationId !== attempt.organizationId) throw changedDuringRequest();
+    if (
+      !attempt ||
+      attempt.state.phase !== 'issued' ||
+      attempt.state.checkoutId !== args.checkoutId ||
+      !oldConfig ||
+      oldConfig._id !== args.previousConfigId ||
+      oldConfig.revision !== args.previousConfigRevision ||
+      oldConfig.environment !== attempt.environment ||
+      oldConfig.organizationId !== attempt.organizationId
+    )
+      throw changedDuringRequest();
     return { ok: true as const };
   },
 });
@@ -259,20 +398,41 @@ export const getPortalContext = internalQuery({
   handler: async (ctx, args) => {
     requirePaymentsSetupEnabled();
     const user = await requireAuthUser(ctx, args);
-    if (user.type !== 'full') throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', { reason: 'anonymous_user' });
+    if (user.type !== 'full')
+      throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
+        reason: 'anonymous_user',
+      });
     if (args.subscriptionRef) {
       const row = await ctx.db.get('payment_subscriptions', args.subscriptionRef);
-      if (!row || row.userId !== user._id) throw appError('NOT_FOUND', 'Billing account was not found.', { reason: 'billing_customer_missing' });
+      if (!row || row.userId !== user._id)
+        throw appError('NOT_FOUND', 'Billing account was not found.', {
+          reason: 'billing_customer_missing',
+        });
       const config = await getReadyProviderConfig(ctx, row.provider);
-      if (!config || config.environment !== row.environment || config.organizationId !== row.organizationId) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+      if (
+        !config ||
+        config.environment !== row.environment ||
+        config.organizationId !== row.organizationId
+      )
+        throw appError('FEATURE_DISABLED', 'Payments are disabled.');
       return { config, userId: user._id, subscriptionRef: row._id, customerId: row.customerId };
     }
     const selection = await readProviderSelection(ctx);
-    const config = selection.activeProvider ? await getReadyProviderConfig(ctx, selection.activeProvider) : null;
+    const config = selection.activeProvider
+      ? await getReadyProviderConfig(ctx, selection.activeProvider)
+      : null;
     if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
     const current = await findCurrentSubscription(ctx, scope(config), user._id);
-    if (!current) throw appError('NOT_FOUND', 'Billing account was not found.', { reason: 'billing_customer_missing' });
-    return { config, userId: user._id, subscriptionRef: current._id, customerId: current.customerId };
+    if (!current)
+      throw appError('NOT_FOUND', 'Billing account was not found.', {
+        reason: 'billing_customer_missing',
+      });
+    return {
+      config,
+      userId: user._id,
+      subscriptionRef: current._id,
+      customerId: current.customerId,
+    };
   },
 });
 
@@ -285,30 +445,88 @@ export const createCheckout = action({
       const adapter = paymentAdapter(prepared.inspectionConfig.provider);
       let inspection: CheckoutInspection;
       try {
-        inspection = await adapter.readCheckout(prepared.inspectionConfig, { checkoutId: prepared.checkoutId, userId: prepared.user._id, catalogId: prepared.catalogId, planKey: prepared.expected.planKey });
-      } catch { throw checkoutInProgress(); }
+        inspection = await adapter.readCheckout(prepared.inspectionConfig, {
+          checkoutId: prepared.checkoutId,
+          userId: prepared.user._id,
+          catalogId: prepared.catalogId,
+          planKey: prepared.expected.planKey,
+        });
+      } catch {
+        throw checkoutInProgress();
+      }
       if (inspection.kind === 'open') {
         if (!prepared.resumeAllowed) throw checkoutInProgress();
-        await ctx.runMutation(internal.payments.verifyResume, { sessionId: args.sessionId, planKey: args.planKey, issuedId: prepared.attemptId, expected: prepared.expected, previousConfigId: prepared.inspectionConfig._id, previousConfigRevision: prepared.inspectionConfig.revision, checkoutId: prepared.checkoutId });
+        await ctx.runMutation(internal.payments.verifyResume, {
+          sessionId: args.sessionId,
+          planKey: args.planKey,
+          issuedId: prepared.attemptId,
+          expected: prepared.expected,
+          previousConfigId: prepared.inspectionConfig._id,
+          previousConfigRevision: prepared.inspectionConfig.revision,
+          checkoutId: prepared.checkoutId,
+        });
         return { url: inspection.url };
       }
       if (inspection.kind === 'not_payable') {
-        prepared = { kind: 'create', ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, { sessionId: args.sessionId, planKey: args.planKey, issuedId: prepared.attemptId, expected: prepared.expected, previousConfigId: prepared.inspectionConfig._id, previousConfigRevision: prepared.inspectionConfig.revision, checkoutId: prepared.checkoutId })) };
+        prepared = {
+          kind: 'create',
+          ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, {
+            sessionId: args.sessionId,
+            planKey: args.planKey,
+            issuedId: prepared.attemptId,
+            expected: prepared.expected,
+            previousConfigId: prepared.inspectionConfig._id,
+            previousConfigRevision: prepared.inspectionConfig.revision,
+            checkoutId: prepared.checkoutId,
+          })),
+        };
       } else if (inspection.kind === 'completed') {
-        const ownership = await ctx.runQuery(internal.payments.getCompletedCheckoutOwnership, { sessionId: args.sessionId, attemptId: prepared.attemptId, subscriptionId: inspection.subscriptionId });
+        const ownership = await ctx.runQuery(internal.payments.getCompletedCheckoutOwnership, {
+          sessionId: args.sessionId,
+          attemptId: prepared.attemptId,
+          subscriptionId: inspection.subscriptionId,
+        });
         if (!ownership.ownedTerminal) throw checkoutInProgress();
-        prepared = { kind: 'create', ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, { sessionId: args.sessionId, planKey: args.planKey, issuedId: prepared.attemptId, expected: prepared.expected, previousConfigId: prepared.inspectionConfig._id, previousConfigRevision: prepared.inspectionConfig.revision, checkoutId: prepared.checkoutId })) };
+        prepared = {
+          kind: 'create',
+          ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, {
+            sessionId: args.sessionId,
+            planKey: args.planKey,
+            issuedId: prepared.attemptId,
+            expected: prepared.expected,
+            previousConfigId: prepared.inspectionConfig._id,
+            previousConfigRevision: prepared.inspectionConfig.revision,
+            checkoutId: prepared.checkoutId,
+          })),
+        };
       } else throw checkoutInProgress();
     }
     const adapter = paymentAdapter(prepared.config.provider);
     let released = false;
     try {
-      const hosted = await adapter.createCheckout(prepared.config, { planKey: prepared.expected.planKey, userId: prepared.user._id, email: prepared.expected.email, attemptId: prepared.claimId });
-      await ctx.runMutation(internal.payments.completeCheckout, { sessionId: args.sessionId, planKey: args.planKey, claimId: prepared.claimId, expected: prepared.expected, hosted: { checkoutId: hosted.checkoutId, expiresAt: hosted.expiresAt } });
+      const hosted = await adapter.createCheckout(prepared.config, {
+        planKey: prepared.expected.planKey,
+        userId: prepared.user._id,
+        email: prepared.expected.email,
+        attemptId: prepared.claimId,
+      });
+      await ctx.runMutation(internal.payments.completeCheckout, {
+        sessionId: args.sessionId,
+        planKey: args.planKey,
+        claimId: prepared.claimId,
+        expected: prepared.expected,
+        hosted: { checkoutId: hosted.checkoutId, expiresAt: hosted.expiresAt },
+      });
       released = true;
       return { url: hosted.url };
     } finally {
-      if (!released) await ctx.runMutation(internal.payments.abandonCheckout, { sessionId: args.sessionId, claimId: prepared.claimId }).catch(() => undefined);
+      if (!released)
+        await ctx
+          .runMutation(internal.payments.abandonCheckout, {
+            sessionId: args.sessionId,
+            claimId: prepared.claimId,
+          })
+          .catch(() => undefined);
     }
   },
 });
@@ -319,21 +537,44 @@ export const createCustomerSession = action({
   handler: async (ctx, args): Promise<{ url: string }> => {
     const first = await ctx.runQuery(internal.payments.getPortalContext, args);
     const adapter = paymentAdapter(first.config.provider);
-    const { url } = await adapter.createCustomerSession(first.config, { customerId: first.customerId });
+    const { url } = await adapter.createCustomerSession(first.config, {
+      customerId: first.customerId,
+    });
     const second = await ctx.runQuery(internal.payments.getPortalContext, args);
-    if (first.config._id !== second.config._id || first.config.revision !== second.config.revision || first.userId !== second.userId || first.subscriptionRef !== second.subscriptionRef || first.customerId !== second.customerId) throw changedDuringRequest();
+    if (
+      first.config._id !== second.config._id ||
+      first.config.revision !== second.config.revision ||
+      first.userId !== second.userId ||
+      first.subscriptionRef !== second.subscriptionRef ||
+      first.customerId !== second.customerId
+    )
+      throw changedDuringRequest();
     return { url };
   },
 });
 
 /** Checks whether a provider-completed checkout is already represented by an owned terminal row. */
 export const getCompletedCheckoutOwnership = internalQuery({
-  args: { ...SessionIdArg, attemptId: v.id('payment_checkoutAttempts'), subscriptionId: v.string() },
+  args: {
+    ...SessionIdArg,
+    attemptId: v.id('payment_checkoutAttempts'),
+    subscriptionId: v.string(),
+  },
   handler: async (ctx, args) => {
     const user = await requireAuthUser(ctx, args);
     const attempt = await ctx.db.get('payment_checkoutAttempts', args.attemptId);
-    if (!attempt || attempt.userId !== user._id || attempt.state.phase !== 'issued') return { ownedTerminal: false };
-    const row = await ctx.db.query('payment_subscriptions').withIndex('by_scope_subscription', q => q.eq('provider', attempt.provider).eq('environment', attempt.environment).eq('organizationId', attempt.organizationId).eq('subscriptionId', args.subscriptionId)).unique();
+    if (!attempt || attempt.userId !== user._id || attempt.state.phase !== 'issued')
+      return { ownedTerminal: false };
+    const row = await ctx.db
+      .query('payment_subscriptions')
+      .withIndex('by_scope_subscription', (q) =>
+        q
+          .eq('provider', attempt.provider)
+          .eq('environment', attempt.environment)
+          .eq('organizationId', attempt.organizationId)
+          .eq('subscriptionId', args.subscriptionId)
+      )
+      .unique();
     return { ownedTerminal: !!row && row.userId === user._id && row.priority === 0 };
   },
 });
