@@ -9,6 +9,7 @@ import { v, type Infer, type ObjectType } from 'convex/values';
 
 import { featureFlags } from '../../config/featureFlags';
 import { PAYMENT_PLANS, type PaymentPlanKey } from '../../config/paymentPlans';
+import { stripeEnvironmentFromKey, type PaymentProvider } from '../../config/paymentProviders';
 import type { Doc, Id } from '../../convex/_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../../convex/_generated/server';
 import { appError } from '../errors/appError';
@@ -17,7 +18,7 @@ import { appError } from '../errors/appError';
 
 /** Scope fields shared by every payment table. Each scope is isolated from the others. */
 export const paymentScopeFields = {
-  provider: v.literal('polar'),
+  provider: v.union(v.literal('polar'), v.literal('stripe')),
   environment: v.union(v.literal('sandbox'), v.literal('production')),
   organizationId: v.string(),
 };
@@ -37,6 +38,7 @@ export const polarStatus = v.union(
   v.literal('paused'),
   v.literal('trial_ended')
 );
+export const paymentProviderStatus = polarStatus;
 
 /** Normalized app status for a subscription. */
 export const subscriptionStatus = v.union(
@@ -71,6 +73,20 @@ export const configFormFields = {
   ),
 };
 
+export const stripeConfigFormFields = {
+  appOrigin: v.optional(v.string()),
+  accountId: v.optional(v.string()),
+  secretKey: v.optional(v.string()),
+  webhookSecret: v.optional(v.string()),
+  priceIds: v.optional(
+    v.object({
+      basic: v.optional(v.string()),
+      pro: v.optional(v.string()),
+      business: v.optional(v.string()),
+    })
+  ),
+};
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type PaymentEnvironment = Infer<typeof paymentScopeFields.environment>;
@@ -78,7 +94,7 @@ export type ConfigForm = ObjectType<typeof configFormFields>;
 
 /** Provider, environment, and organization that isolate payment records. */
 export type PaymentScope = {
-  provider: 'polar';
+  provider: PaymentProvider;
   environment: PaymentEnvironment;
   organizationId: string;
 };
@@ -110,6 +126,13 @@ export type PaymentsDetails = {
   status: 'disabled' | 'unconfigured' | 'enabled';
   killSwitchOn: boolean;
 };
+
+export type ProviderReadiness = 'unconfigured' | 'disabled' | 'enabled';
+export type ProviderDetails = Record<PaymentProvider, { status: ProviderReadiness }>;
+export type PaymentsAvailability = {
+  paymentsAvailable: boolean;
+  paymentsDetails: PaymentsDetails;
+} & { activeProvider?: PaymentProvider | null; providers?: ProviderDetails };
 
 // ─── Catalog keys ────────────────────────────────────────────────────────────
 
@@ -190,7 +213,7 @@ const LOCAL_SANDBOX_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * so shorthand, encoded, and expanded loopback aliases stay outside the allowlist.
  */
 // fallow-ignore-next-line complexity
-function normalizeAppOrigin(
+export function normalizeAppOrigin(
   raw: string | undefined,
   environment: PaymentEnvironment | null
 ): string | null {
@@ -406,6 +429,111 @@ export function normalizeConfig(
   };
 }
 
+export type StripeConfigIssue = {
+  field: 'accountId' | 'secretKey' | 'webhookSecret' | 'appOrigin' | `priceIds.${PaymentPlanKey}`;
+  message: string;
+};
+
+const STRIPE_ACCOUNT = /^acct_[A-Za-z0-9]+$/;
+const STRIPE_WEBHOOK = /^whsec_[A-Za-z0-9._~-]{16,506}$/;
+const STRIPE_PRICE = /^price_[A-Za-z0-9]+$/;
+
+/** Validates Stripe fields in stable order and reuses only same-account saved credentials. */
+// fallow-ignore-next-line complexity
+export function normalizeStripeConfig(
+  form: ObjectType<typeof stripeConfigFormFields>,
+  saved: Pick<
+    Doc<'payment_providerConfigs'>,
+    'provider' | 'organizationId' | 'environment' | 'accessToken' | 'webhookSecret'
+  > | null
+): { config: NormalizedConfig | null; issues: StripeConfigIssue[] } {
+  const issues: StripeConfigIssue[] = [];
+  const accountId = form.accountId?.trim() ?? '';
+  const savedAccountMatches = saved?.provider === 'stripe' && accountId === saved.organizationId;
+  let accountValid = true;
+  if (!accountId) {
+    issues.push({ field: 'accountId', message: 'Stripe account ID is required.' });
+    accountValid = false;
+  } else if (accountId.length > 200 || !STRIPE_ACCOUNT.test(accountId)) {
+    issues.push({
+      field: 'accountId',
+      message: 'Stripe account ID must start with acct_ and contain letters or numbers.',
+    });
+    accountValid = false;
+  }
+
+  const submittedKey = form.secretKey?.trim() ?? '';
+  const chosenKey = submittedKey || (savedAccountMatches ? saved?.accessToken : '') || '';
+  const environment = stripeEnvironmentFromKey(chosenKey);
+  if (!chosenKey) issues.push({ field: 'secretKey', message: 'Stripe secret key is required.' });
+  else if (chosenKey.length > 512 || !environment)
+    issues.push({
+      field: 'secretKey',
+      message: 'Stripe secret key must use the sk_test_ or sk_live_ prefix and URL-safe text.',
+    });
+  const resultingEnvironment =
+    environment ?? (!submittedKey && savedAccountMatches ? saved?.environment : undefined);
+  const submittedWebhook = form.webhookSecret?.trim() ?? '';
+  const webhookFallbackMatches = savedAccountMatches && resultingEnvironment === saved?.environment;
+  const chosenWebhook =
+    submittedWebhook || (webhookFallbackMatches ? saved?.webhookSecret : '') || '';
+  if (!chosenWebhook)
+    issues.push({ field: 'webhookSecret', message: 'Stripe webhook secret is required.' });
+  else if (chosenWebhook.length > 512 || !STRIPE_WEBHOOK.test(chosenWebhook))
+    issues.push({
+      field: 'webhookSecret',
+      message: 'Stripe webhook secret must start with whsec_ and contain URL-safe text.',
+    });
+
+  const appOrigin = normalizeAppOrigin(form.appOrigin, resultingEnvironment ?? null);
+  if (!appOrigin)
+    issues.push({
+      field: 'appOrigin',
+      message: 'App origin must be an https origin, or a local sandbox http origin.',
+    });
+
+  const priceIds: Partial<Record<PaymentPlanKey, string>> = {};
+  for (const key of PAYMENT_PLAN_KEYS) {
+    const raw = form.priceIds?.[key]?.trim() ?? '';
+    const field = `priceIds.${key}` as const;
+    if (!raw || raw.length > 200 || !STRIPE_PRICE.test(raw)) {
+      issues.push({
+        field,
+        message: `${PAYMENT_PLANS[key].name} price ID must start with price_ and contain letters or numbers.`,
+      });
+      continue;
+    }
+    const earlier = PAYMENT_PLAN_KEYS.find((other) => priceIds[other] === raw);
+    if (earlier)
+      issues.push({
+        field,
+        message: `${PAYMENT_PLANS[key].name} price ID must differ from ${PAYMENT_PLANS[earlier].name} price ID.`,
+      });
+    else priceIds[key] = raw;
+  }
+
+  if (
+    !accountValid ||
+    !environment ||
+    !chosenKey ||
+    !chosenWebhook ||
+    !appOrigin ||
+    !isCompleteProductIds(priceIds)
+  )
+    return { config: null, issues };
+  return {
+    config: {
+      environment,
+      organizationId: accountId,
+      appOrigin,
+      accessToken: chosenKey,
+      webhookSecret: chosenWebhook,
+      productIds: priceIds,
+    },
+    issues,
+  };
+}
+
 /**
  * Returns the normalized configuration for a stored row, or null when it is incomplete.
  * Uses the full normalizer without a fallback, because a stored row holds its own secrets.
@@ -413,6 +541,10 @@ export function normalizeConfig(
 export function normalizeStoredConfig(
   row: Doc<'payment_providerConfigs'>
 ): NormalizedConfig | null {
+  return normalizePolarStoredConfig(row);
+}
+
+function normalizePolarStoredConfig(row: Doc<'payment_providerConfigs'>): NormalizedConfig | null {
   return normalizeConfig(
     {
       environment: row.environment,
@@ -426,16 +558,47 @@ export function normalizeStoredConfig(
   ).config;
 }
 
+export function normalizeStripeStoredConfig(
+  row: Doc<'payment_providerConfigs'>
+): NormalizedConfig | null {
+  if (row.provider !== 'stripe') return null;
+  return normalizeStripeConfig(
+    {
+      appOrigin: row.appOrigin,
+      accountId: row.organizationId,
+      secretKey: row.accessToken,
+      webhookSecret: row.webhookSecret,
+      priceIds: row.productIds,
+    },
+    row
+  ).config;
+}
+
+export function normalizeStoredConfigFor(
+  row: Doc<'payment_providerConfigs'>
+): NormalizedConfig | null {
+  return row.provider === 'polar'
+    ? normalizePolarStoredConfig(row)
+    : normalizeStripeStoredConfig(row);
+}
+
 // ─── Singleton and revisions ─────────────────────────────────────────────────
 
-/** Reads the one saved Polar configuration row, or null when none exists. */
-export function getPolarConfig(
-  ctx: QueryCtx | MutationCtx
+/** Reads the one saved configuration row for a provider, or null when none exists. */
+export function getProviderConfig(
+  ctx: QueryCtx | MutationCtx,
+  provider: PaymentProvider
 ): Promise<Doc<'payment_providerConfigs'> | null> {
   return ctx.db
     .query('payment_providerConfigs')
-    .withIndex('by_provider', (q) => q.eq('provider', 'polar'))
+    .withIndex('by_provider', (q) => q.eq('provider', provider))
     .unique();
+}
+
+export function getPolarConfig(
+  ctx: QueryCtx | MutationCtx
+): Promise<Doc<'payment_providerConfigs'> | null> {
+  return getProviderConfig(ctx, 'polar');
 }
 
 /** Opaque revision token: the row ID and its integer revision, joined by a colon. */
@@ -487,14 +650,81 @@ function unavailable(
  * Computes effective payment availability for this deployment.
  * Returns before any payment table read when the kill switch is on.
  */
+export function providerReadiness(row: Doc<'payment_providerConfigs'> | null): ProviderReadiness {
+  if (!row || !normalizeStoredConfigFor(row)) return 'unconfigured';
+  return row.enabled ? 'enabled' : 'disabled';
+}
+
+export async function readProviderSelection(ctx: QueryCtx | MutationCtx): Promise<{
+  activeProvider: PaymentProvider | null;
+  revision: string | null;
+  explicit: boolean;
+}> {
+  const row = await ctx.db
+    .query('payment_providerSelection')
+    .withIndex('by_key', (q) => q.eq('key', 'active'))
+    .unique();
+  if (row)
+    return {
+      activeProvider: row.activeProvider,
+      revision: `${row._id}:${row.revision}`,
+      explicit: true,
+    };
+  const polar = await getPolarConfig(ctx);
+  return {
+    activeProvider: polar && normalizeStoredConfigFor(polar) ? 'polar' : null,
+    revision: null,
+    explicit: false,
+  };
+}
+
+export async function getReadyProviderConfig(
+  ctx: QueryCtx | MutationCtx,
+  provider: PaymentProvider
+): Promise<ActivePaymentsConfig | null> {
+  const row = await getProviderConfig(ctx, provider);
+  const normalized = row?.enabled ? normalizeStoredConfigFor(row) : null;
+  return row && normalized
+    ? { ...normalized, provider: row.provider, _id: row._id, revision: row.revision }
+    : null;
+}
+
 export async function getPaymentsAvailability(
-  ctx: QueryCtx | MutationCtx
-): Promise<{ paymentsAvailable: boolean; paymentsDetails: PaymentsDetails }> {
-  if (featureFlags.disablePayments) return unavailable('disabled', true);
-  const row = await getPolarConfig(ctx);
-  if (!row || !normalizeStoredConfig(row)) return unavailable('unconfigured', false);
-  if (!row.enabled) return unavailable('disabled', false);
-  return { paymentsAvailable: true, paymentsDetails: { status: 'enabled', killSwitchOn: false } };
+  ctx: QueryCtx | MutationCtx,
+  includeProviderDetails = false
+): Promise<PaymentsAvailability> {
+  if (featureFlags.disablePayments) {
+    const base = unavailable('disabled', true);
+    return includeProviderDetails
+      ? {
+          ...base,
+          activeProvider: null,
+          providers: { polar: { status: 'unconfigured' }, stripe: { status: 'unconfigured' } },
+        }
+      : base;
+  }
+  const [polar, stripe, selection] = await Promise.all([
+    getProviderConfig(ctx, 'polar'),
+    getProviderConfig(ctx, 'stripe'),
+    readProviderSelection(ctx),
+  ]);
+  const providers: ProviderDetails = {
+    polar: { status: providerReadiness(polar) },
+    stripe: { status: providerReadiness(stripe) },
+  };
+  const active = selection.activeProvider
+    ? selection.activeProvider === 'polar'
+      ? polar
+      : stripe
+    : null;
+  const status = active ? providerReadiness(active) : 'unconfigured';
+  const base: PaymentsAvailability = {
+    paymentsAvailable: status === 'enabled',
+    paymentsDetails: { status, killSwitchOn: false },
+  };
+  return includeProviderDetails
+    ? { ...base, activeProvider: selection.activeProvider, providers }
+    : base;
 }
 
 // ─── Active configuration for session and webhook operations ─────────────────
@@ -521,6 +751,8 @@ export async function requirePaymentsConfig(
   if (!row || !normalized) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
   return { ...normalized, provider: row.provider, _id: row._id, revision: row.revision };
 }
+
+// This function stays Polar-bound until checkout is provider-aware.
 
 /** Returns the isolation fields that every payment read and write must match. */
 export function scope(config: PaymentScope): PaymentScope {

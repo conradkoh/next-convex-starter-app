@@ -5,7 +5,7 @@ import {
   paymentPlanKey,
   paymentProductIds,
   paymentScopeFields,
-  polarStatus,
+  paymentProviderStatus,
   subscriptionStatus,
 } from '../modules/payments/config';
 
@@ -279,7 +279,7 @@ export default defineSchema({
     productId: v.string(),
     planKey: paymentPlanKey,
     customerId: v.string(),
-    providerStatus: polarStatus,
+    providerStatus: paymentProviderStatus,
     status: subscriptionStatus,
     currentPeriodEnd: v.number(),
     endedAt: v.union(v.number(), v.null()),
@@ -326,6 +326,14 @@ export default defineSchema({
       'cursor.terminalRank',
       'webhookId',
     ]),
+
+  payment_providerSelection: defineTable({
+    key: v.literal('active'),
+    activeProvider: v.union(v.literal('polar'), v.literal('stripe')),
+    revision: v.number(),
+    configuredBy: v.id('users'),
+    configuredAt: v.number(),
+  }).index('by_key', ['key']),
 
   /**
    * Login requests for authentication provider flows (e.g., Google OAuth).
