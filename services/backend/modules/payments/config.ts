@@ -9,7 +9,7 @@ import { v, type Infer, type ObjectType } from 'convex/values';
 
 import { featureFlags } from '../../config/featureFlags';
 import { PAYMENT_PLANS, type PaymentPlanKey } from '../../config/paymentPlans';
-import type { Doc } from '../../convex/_generated/dataModel';
+import type { Doc, Id } from '../../convex/_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../../convex/_generated/server';
 import { appError } from '../errors/appError';
 
@@ -215,27 +215,36 @@ const WEBHOOK_BASE64 = /^([A-Za-z0-9+/_-]+?)(={0,2})$/;
 const MIN_WEBHOOK_SECRET_BYTES = 32;
 
 /**
- * Checks the Standard Webhooks secret. Accepts standard or URL-safe base64, and
- * checks padding before decoding. The decoded key must have at least 32 bytes.
+ * Decodes a Standard Webhooks secret into its signing key bytes. Accepts standard or URL-safe
+ * base64, and checks padding before decoding. Returns null unless the key has at least 32 bytes.
+ * The webhook receiver uses this same decoder, so both sides apply one alphabet and padding rule.
  */
 // fallow-ignore-next-line complexity
-function isValidWebhookSecret(value: string): boolean {
-  if (!value.startsWith(WEBHOOK_PREFIX)) return false;
+function decodeWebhookSecret(value: string): Uint8Array<ArrayBuffer> | null {
+  if (!value.startsWith(WEBHOOK_PREFIX)) return null;
   const match = WEBHOOK_BASE64.exec(value.slice(WEBHOOK_PREFIX.length));
-  if (!match) return false;
+  if (!match) return null;
   const body = match[1] ?? '';
   const padding = match[2] ?? '';
-  if (!body || body.length % 4 === 1) return false;
-  if (padding && (body.length + padding.length) % 4 !== 0) return false;
+  if (!body || body.length % 4 === 1) return null;
+  if (padding && (body.length + padding.length) % 4 !== 0) return null;
   const standard = body.replace(/-/g, '+').replace(/_/g, '/');
   const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4);
   let decoded: string;
   try {
     decoded = atob(padded);
   } catch {
-    return false;
+    return null;
   }
-  return decoded.length >= MIN_WEBHOOK_SECRET_BYTES;
+  if (decoded.length < MIN_WEBHOOK_SECRET_BYTES) return null;
+  const bytes = new Uint8Array(decoded.length);
+  for (let index = 0; index < decoded.length; index += 1) bytes[index] = decoded.charCodeAt(index);
+  return bytes;
+}
+
+/** Checks the Standard Webhooks secret. The decoded key must have at least 32 bytes. */
+function isValidWebhookSecret(value: string): boolean {
+  return decodeWebhookSecret(value) !== null;
 }
 
 /** Messages and checks for one secret field. */
@@ -482,4 +491,59 @@ export async function getPaymentsAvailability(
   if (!row || !normalizeStoredConfig(row)) return unavailable('unconfigured', false);
   if (!row.enabled) return unavailable('disabled', false);
   return { paymentsAvailable: true, paymentsDetails: { status: 'enabled', killSwitchOn: false } };
+}
+
+// ─── Active configuration for session and webhook operations ─────────────────
+
+/**
+ * Saved configuration that is enabled, complete, and allowed by the deployment switch.
+ * Carries the row identity and revision so a caller can detect a later change.
+ */
+export type ActivePaymentsConfig = NormalizedConfig &
+  PaymentScope &
+  Pick<Doc<'payment_providerConfigs'>, '_id' | 'revision'>;
+
+/**
+ * Returns the active configuration. Throws `FEATURE_DISABLED` when the deployment switch is on,
+ * the row is absent or disabled, or the saved values are incomplete. The switch is checked
+ * first, so a locked deployment reads no payment table.
+ */
+// fallow-ignore-next-line complexity
+export async function requirePaymentsConfig(
+  ctx: QueryCtx | MutationCtx
+): Promise<ActivePaymentsConfig> {
+  requirePaymentsSetupEnabled();
+  const row = await getPolarConfig(ctx);
+  const normalized = row?.enabled ? normalizeStoredConfig(row) : null;
+  if (!row || !normalized) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+  return { ...normalized, provider: row.provider, _id: row._id, revision: row.revision };
+}
+
+/** Returns the isolation fields that every payment read and write must match. */
+export function scope(config: PaymentScope): PaymentScope {
+  const { provider, environment, organizationId } = config;
+  return { provider, environment, organizationId };
+}
+
+/**
+ * Returns the user's highest-ranked subscription row in the scope, or null.
+ * Rank is priority, then provider creation time, then subscription ID. Terminal rows
+ * (priority 0) remain eligible so the portal can reach a customer with ended history.
+ */
+export function findCurrentSubscription(
+  ctx: QueryCtx | MutationCtx,
+  paymentScope: PaymentScope,
+  userId: Id<'users'>
+): Promise<Doc<'payment_subscriptions'> | null> {
+  return ctx.db
+    .query('payment_subscriptions')
+    .withIndex('by_scope_user_priority', (q) =>
+      q
+        .eq('provider', paymentScope.provider)
+        .eq('environment', paymentScope.environment)
+        .eq('organizationId', paymentScope.organizationId)
+        .eq('userId', userId)
+    )
+    .order('desc')
+    .first();
 }

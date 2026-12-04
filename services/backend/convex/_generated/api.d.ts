@@ -20,6 +20,7 @@ import type * as crypto from "../crypto.js";
 import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
 import type * as migrations from "../migrations.js";
+import type * as payments from "../payments.js";
 import type * as presentations from "../presentations.js";
 import type * as serviceDesk from "../serviceDesk.js";
 import type * as sessionActivity from "../sessionActivity.js";
@@ -46,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   discussions: typeof discussions;
   e2e: typeof e2e;
   migrations: typeof migrations;
+  payments: typeof payments;
   presentations: typeof presentations;
   serviceDesk: typeof serviceDesk;
   sessionActivity: typeof sessionActivity;
