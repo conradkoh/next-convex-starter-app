@@ -368,6 +368,63 @@ describe('signed payload checks', () => {
 // ─── Identity, scope, and conflicts ──────────────────────────────────────────
 
 describe('references and scope', () => {
+  test('non-record metadata resolves the owner from a same-scope customer row', async () => {
+    const first = await post(ownerEvent('subscription.created'), 'msg_meta_01');
+    expect(first.status).toBe(204);
+
+    const envelope = makeSubscriptionEnvelope({
+      type: 'subscription.updated',
+      externalUserId: null,
+      dataOverrides: { metadata: null },
+    });
+    const data = envelope.data as Record<string, unknown>;
+    data.modified_at = '2026-12-04T11:58:10.000000Z';
+
+    const response = await deliver(JSON.stringify(envelope), 'msg_meta_02');
+
+    expect(response.status).toBe(204);
+    expect(await subscriptions()).toMatchObject([{ userId: ownerId }]);
+    expect(await receipts()).toHaveLength(2);
+  });
+
+  test('non-record metadata without an existing owner returns 202 without rows', async () => {
+    const response = await post(
+      {
+        type: 'subscription.created',
+        externalUserId: null,
+        dataOverrides: { metadata: null },
+      },
+      'msg_meta_03'
+    );
+
+    expect(response.status).toBe(202);
+    expect(await subscriptions()).toEqual([]);
+    expect(await receipts()).toEqual([]);
+  });
+
+  test.each([
+    ['unmapped_product', { productId: FIXTURE_UNMAPPED_PRODUCT_ID }],
+    ['organization_mismatch', { organizationId: FIXTURE_PRODUCTION_ORGANIZATION_ID }],
+  ] as const)('mutation unmatched outcome logs only %s', async (reason, overrides) => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const response = await post(
+      ownerEvent('subscription.created', {
+        ...overrides,
+        externalUserId: 'sentinel-user-id',
+        metadata: { userId: 'sentinel-metadata-user-id' },
+      }),
+      `msg_log_${reason}`
+    );
+
+    expect(response.status).toBe(202);
+    expect(warning).toHaveBeenCalled();
+    const messages = warning.mock.calls.map(([message]) => String(message));
+    expect(messages.join('\n')).toContain(reason);
+    expect(messages.join('\n')).not.toContain('sentinel-user-id');
+    expect(messages.join('\n')).not.toContain('sentinel-metadata-user-id');
+    expect(messages.join('\n')).not.toContain('fixture-owner@example.test');
+  });
+
   test('embedded product ID that disagrees returns 202 with no receipt', async () => {
     const response = await post(
       ownerEvent('subscription.created', {
@@ -980,7 +1037,7 @@ describe('configuration changes between verification and reconciliation', () => 
       event: eventArgs('msg_race_01'),
     });
 
-    expect(result).toBe('config_changed');
+    expect(result).toEqual({ outcome: 'config_changed' });
     expect(await subscriptions()).toEqual([]);
     expect(await receipts()).toEqual([]);
   });
@@ -998,7 +1055,7 @@ describe('configuration changes between verification and reconciliation', () => 
       event: eventArgs('msg_race_02'),
     });
 
-    expect(result).toBe('config_changed');
+    expect(result).toEqual({ outcome: 'config_changed' });
     expect(await receipts()).toEqual([]);
   });
 });

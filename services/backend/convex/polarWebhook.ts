@@ -121,10 +121,7 @@ type UnmatchedReason =
   | 'embedded_mismatch'
   | 'customer_changed'
   | 'unmapped_product'
-  | 'user_reference'
-  | 'owner_changed'
-  | 'user_not_full'
-  | 'customer_owner_conflict';
+  | 'user_reference';
 
 // ─── Verification configuration ─────────────────────────────────────────────
 
@@ -367,8 +364,8 @@ function parseDelivery(
   if (!eventTime || !isRecord(data)) return MALFORMED;
   const customer = data.customer;
   const product = data.product;
-  const metadata = data.metadata;
-  if (!isRecord(customer) || !isRecord(product) || !isRecord(metadata)) return MALFORMED;
+  if (!isRecord(customer) || !isRecord(product)) return MALFORMED;
+  const metadata = isRecord(data.metadata) ? data.metadata : {};
 
   if (
     !isVersion4Uuid(data.id) ||
@@ -493,7 +490,6 @@ function changedFields(current: Projection, next: Projection): Partial<Projectio
 type Tuple = [number, number, number, string];
 
 /** Compares two ordering tuples. Negative when `a` is older than `b`. */
-// fallow-ignore-next-line complexity
 function compareTuples(a: Tuple, b: Tuple): number {
   const numeric = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
   if (numeric !== 0) return numeric;
@@ -705,7 +701,7 @@ async function writeProjection(
 
 /**
  * Applies one verified snapshot in a single transaction. The configuration check comes
- * first, then the receipt, ownership, ordering, and projection. Returns the outcome only.
+ * first, then the receipt, ownership, ordering, and projection.
  */
 export const applySubscriptionEvent = internalMutation({
   args: {
@@ -714,25 +710,32 @@ export const applySubscriptionEvent = internalMutation({
     event: subscriptionEvent,
   },
   // fallow-ignore-next-line complexity
-  handler: async (ctx, args): Promise<ReconciliationResult> => {
+  handler: async (
+    ctx,
+    args
+  ): Promise<{ outcome: ReconciliationResult; reason?: UnmatchedReason }> => {
     const config = await readActiveConfig(ctx);
     if (!config || config._id !== args.configId || config.revision !== args.revision) {
-      return 'config_changed';
+      return { outcome: 'config_changed' };
     }
     const { event } = args;
     const paymentScope = scope(config);
 
-    if (await findReceipt(ctx, paymentScope, event.webhookId)) return 'duplicate';
-    if (event.organizationId !== config.organizationId) return 'unmatched';
+    if (await findReceipt(ctx, paymentScope, event.webhookId)) return { outcome: 'duplicate' };
+    if (event.organizationId !== config.organizationId) {
+      return { outcome: 'unmatched', reason: 'organization_mismatch' };
+    }
 
     const row = await findSubscription(ctx, paymentScope, event.subscriptionId);
-    if (row && row.customerId !== event.customerId) return 'unmatched';
+    if (row && row.customerId !== event.customerId) {
+      return { outcome: 'unmatched', reason: 'customer_changed' };
+    }
 
     const planKey = planKeyFor(config, row, event.productId);
-    if (!planKey) return 'unmatched';
+    if (!planKey) return { outcome: 'unmatched', reason: 'unmapped_product' };
 
     const userId = await ownerFor(ctx, paymentScope, event, row);
-    if (!userId) return 'unmatched';
+    if (!userId) return { outcome: 'unmatched', reason: 'user_reference' };
 
     const terminalRank = terminalRankOf(event);
     const newest = row ? await findNewestCursor(ctx, row._id) : null;
@@ -742,7 +745,7 @@ export const applySubscriptionEvent = internalMutation({
         webhookId: event.webhookId,
         outcome: 'stale',
       });
-      return 'stale';
+      return { outcome: 'stale' };
     }
 
     const subscriptionDocId = await writeProjection(ctx, paymentScope, row, event, {
@@ -761,7 +764,7 @@ export const applySubscriptionEvent = internalMutation({
         terminalRank,
       },
     });
-    return 'applied';
+    return { outcome: 'applied' };
   },
 });
 
@@ -819,7 +822,7 @@ export const receive = httpAction(async (ctx, request): Promise<Response> => {
     return bodyless(202);
   }
 
-  let result: ReconciliationResult;
+  let result: { outcome: ReconciliationResult; reason?: UnmatchedReason };
   try {
     result = await ctx.runMutation(internal.polarWebhook.applySubscriptionEvent, {
       configId: verification.configId,
@@ -829,12 +832,13 @@ export const receive = httpAction(async (ctx, request): Promise<Response> => {
   } catch {
     return bodyless(503);
   }
-  switch (result) {
+  switch (result.outcome) {
     case 'applied':
     case 'duplicate':
     case 'stale':
       return bodyless(204);
     case 'unmatched':
+      logUnmatched(result.reason ?? 'user_reference');
       return bodyless(202);
     case 'config_changed':
       return bodyless(503);
