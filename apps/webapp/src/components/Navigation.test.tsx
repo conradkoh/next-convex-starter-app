@@ -7,6 +7,9 @@ import { Navigation } from './Navigation';
 
 import { useAuthState } from '@/modules/auth/AuthProvider';
 
+const appInfoMock = vi.hoisted(() => ({ available: null as boolean | null }));
+vi.mock('@/modules/app/useAppInfo', () => ({ usePaymentsAvailable: () => appInfoMock.available }));
+
 // Mock the auth module
 vi.mock('@/modules/auth/AuthProvider', () => ({
   useAuthState: vi.fn(),
@@ -38,6 +41,20 @@ vi.mock('@workspace/backend/config/featureFlags', () => ({
 }));
 
 describe('Navigation', () => {
+  it.each([null, false])('hides Pricing when availability is %s', (available) => {
+    appInfoMock.available = available;
+    vi.mocked(useAuthState).mockReturnValue({ sessionId: 'test-session', state: 'unauthenticated', reason: 'test' });
+    render(<Navigation />);
+    expect(screen.queryByRole('link', { name: 'Pricing' })).not.toBeInTheDocument();
+  });
+
+  it('shows Pricing only when payments are available', () => {
+    appInfoMock.available = true;
+    vi.mocked(useAuthState).mockReturnValue({ sessionId: 'test-session', state: 'unauthenticated', reason: 'test' });
+    render(<Navigation />);
+    expect(screen.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '/pricing');
+  });
+
   it('renders login button when user is not authenticated', () => {
     vi.mocked(useAuthState).mockReturnValue({
       sessionId: 'test-session',

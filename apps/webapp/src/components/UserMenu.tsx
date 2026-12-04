@@ -2,7 +2,7 @@
 
 import { api } from '@workspace/backend/convex/_generated/api';
 import { useSessionMutation } from 'convex-helpers/react/sessions';
-import { Download, Settings, UserCog } from 'lucide-react';
+import { CreditCard, Download, Settings, UserCog } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { usePaymentsAvailable } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { usePwaInstall } from '@/modules/pwa-install';
 
@@ -42,6 +43,7 @@ import { usePwaInstall } from '@/modules/pwa-install';
  */
 export function UserMenu() {
   const authState = useAuthState();
+  const paymentsAvailable = usePaymentsAvailable();
   const showSystemAdminLink = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
   const showAdminLink = useHasPermission(ADMIN_ACCESS_PERMISSION);
   const router = useRouter();
@@ -96,6 +98,7 @@ export function UserMenu() {
         isLoggingOut,
         showSystemAdminLink,
         showAdminLink,
+        paymentsAvailable === true,
         isInstalled,
         isReady,
         () => setDialogOpen(true)
@@ -179,6 +182,7 @@ function _renderUserDropdownMenu(
   isLoggingOut: boolean,
   showSystemAdminLink: boolean,
   showAdminLink: boolean,
+  paymentsAvailable: boolean,
   isInstalled: boolean,
   isReady: boolean,
   openInstallDialog: () => void
@@ -202,6 +206,7 @@ function _renderUserDropdownMenu(
           <Link href="/app">
             <DropdownMenuItem className="cursor-pointer">Dashboard</DropdownMenuItem>
           </Link>
+          {paymentsAvailable && <Link href="/app/billing"><DropdownMenuItem className="cursor-pointer"><CreditCard className="h-4 w-4" />Billing</DropdownMenuItem></Link>}
           {showAdminLink && (
             <Link href="/app/admin">
               <DropdownMenuItem className="cursor-pointer">
