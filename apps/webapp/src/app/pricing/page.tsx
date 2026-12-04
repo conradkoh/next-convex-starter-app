@@ -11,21 +11,24 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { describeError, toClientError } from '@/lib/errors';
-import { useAppInfo, useGoogleAuthAvailable, usePaymentsAvailable } from '@/modules/app/useAppInfo';
+import {
+  useAppInfo,
+  useGoogleAuthAvailable,
+  usePaymentsAvailable,
+  usePaymentsDeploymentOpen,
+} from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { PaymentsUnavailableCard } from '@/modules/payments/PaymentsUnavailableCard';
 import { PlanCard, type PlanAction } from '@/modules/payments/PlanCard';
-import {
-  useCurrentSubscription,
-  type CurrentSubscription,
-} from '@/modules/payments/useCurrentSubscription';
+import { useBillingSubscriptions } from '@/modules/payments/useCurrentSubscription';
 
 export default function PricingPage() {
   const { isLoading: appInfoLoading } = useAppInfo();
   const paymentsAvailable = usePaymentsAvailable();
+  const deploymentOpen = usePaymentsDeploymentOpen();
   const googleAuthAvailable = useGoogleAuthAvailable();
   const authState = useAuthState();
-  const subscriptionState = useCurrentSubscription();
+  const billingState = useBillingSubscriptions();
   const createCheckout = useSessionAction(api.payments.createCheckout);
   const [pendingPlan, setPendingPlan] = useState<PaymentPlanKey | null>(null);
   const pendingRef = useRef(false);
@@ -35,14 +38,22 @@ export default function PricingPage() {
     showManage: boolean;
   } | null>(null);
   const isAuthLoading = authState === undefined;
-  const unavailable = paymentsAvailable === false || subscriptionState.status === 'unavailable';
+  const cards = billingState.status === 'ready' ? billingState.billing.cards : [];
+  const hasBlockingSubscription =
+    billingState.status === 'ready' && billingState.billing.hasBlockingSubscription;
+  const blockingCards = cards.filter((card) => !card.canStartCheckout);
+  const currentPlans = new Set(blockingCards.map((card) => card.planKey));
+  const checkoutUnavailable = paymentsAvailable !== true || billingState.status === 'unavailable';
   const isLoading =
-    (appInfoLoading || isAuthLoading || subscriptionState.status === 'loading') && !unavailable;
+    deploymentOpen !== false &&
+    (appInfoLoading ||
+      isAuthLoading ||
+      deploymentOpen === null ||
+      (deploymentOpen === true &&
+        (billingState.status === 'loading' || paymentsAvailable === null)));
   const isFullUser = authState?.state === 'authenticated' && authState.user.type === 'full';
   const isAnonymous = authState?.state === 'authenticated' && authState.user.type === 'anonymous';
   const isGuest = authState?.state === 'unauthenticated';
-  const subscription = subscriptionState.status === 'ready' ? subscriptionState.subscription : null;
-  const hasNonTerminal = subscription !== null && subscription.canStartCheckout === false;
   const handleSubscribe = useCallback(
     async (planKey: PaymentPlanKey) => {
       if (pendingRef.current) return;
@@ -53,16 +64,19 @@ export default function PricingPage() {
         const { url } = await createCheckout({ planKey });
         window.location.assign(url);
       } catch (error) {
-        const described = describeError(error, {
-          fallback: 'Checkout could not start. Please try again.',
-        });
         const parsed = toClientError(error);
-        setCheckoutError({
-          planKey,
-          message: described.message,
-          showManage:
-            parsed.code === 'CONFLICT' && parsed.details.reason === 'existing_subscription',
-        });
+        const reason =
+          parsed.code === 'CONFLICT' && typeof parsed.details?.reason === 'string'
+            ? parsed.details.reason
+            : null;
+        const message =
+          reason === 'existing_subscription'
+            ? 'You already have a subscription. Manage it from billing.'
+            : reason === 'checkout_in_progress'
+              ? 'A checkout is already in progress. Complete it or wait for it to expire before starting another.'
+              : describeError(error, { fallback: 'Checkout could not start. Please try again.' })
+                  .message;
+        setCheckoutError({ planKey, message, showManage: reason === 'existing_subscription' });
         pendingRef.current = false;
         setPendingPlan(null);
       }
@@ -85,13 +99,16 @@ export default function PricingPage() {
         label: googleAuthAvailable === true ? 'Use a full account' : 'Open profile',
         variant: 'outline',
       };
-    if (hasNonTerminal)
+    if (hasBlockingSubscription) {
+      const singleBlocking = blockingCards.length === 1;
+      const matches = currentPlans.has(planKey);
       return {
         kind: 'link',
         href: '/app/billing',
-        label: subscription?.planKey === planKey ? 'Manage billing' : 'Manage subscription',
-        variant: subscription?.planKey === planKey ? 'default' : 'outline',
+        label: singleBlocking && matches ? 'Manage billing' : 'Manage subscription',
+        variant: singleBlocking && matches ? 'default' : 'outline',
       };
+    }
     return {
       kind: 'subscribe',
       label: 'Subscribe',
@@ -100,50 +117,34 @@ export default function PricingPage() {
       disabled: pendingPlan !== null || !isFullUser,
     };
   };
+  const closed = deploymentOpen === false;
+  const billingAction =
+    cards.length > 0 ? { href: '/app/billing', label: 'View billing' } : undefined;
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:py-10">
+    <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:py-10">
       <header className="space-y-2">
         <h1 className="text-2xl font-bold uppercase tracking-tight md:text-3xl">Pricing</h1>
         <p className="text-sm text-muted-foreground">
-          {unavailable
+          {checkoutUnavailable || closed
             ? 'Subscription plans for this app.'
             : 'Monthly plans in US dollars. Manage your subscription from billing.'}
         </p>
       </header>
-      {isLoading && (
-        <div
-          className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-3 lg:gap-4"
-          aria-busy="true"
-          aria-label="Loading plans"
-        >
-          {[0, 1, 2].map((i) => (
-            <Card
-              key={i}
-              className="flex min-h-[264px] flex-col sm:min-h-[280px]"
-              aria-hidden="true"
-            >
-              <CardHeader className="gap-2">
-                <Skeleton className="h-4 w-20" />
-                <Skeleton className="h-9 w-24" />
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-              </CardHeader>
-              <CardContent className="mt-auto">
-                <Skeleton className="h-10 w-full" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-      {!isLoading && unavailable && (
+      {isLoading && <PricingSkeleton />}
+      {!isLoading && (closed || checkoutUnavailable) && (
         <div className="mt-6 max-w-xl">
           <PaymentsUnavailableCard
             title="Plans are not available"
-            description="Subscriptions are not available in this deployment."
+            description={
+              closed
+                ? 'Subscriptions are not available in this deployment.'
+                : 'New subscriptions are not available right now.'
+            }
+            action={closed ? undefined : billingAction}
           />
         </div>
       )}
-      {!isLoading && !unavailable && (
+      {!isLoading && !closed && !checkoutUnavailable && (
         <>
           {isAnonymous && (
             <Alert className="mt-6">
@@ -162,43 +163,59 @@ export default function PricingPage() {
               </AlertDescription>
             </Alert>
           )}
-          {hasNonTerminal &&
-            subscription &&
-            !['active', 'trialing'].includes(subscription.status) && (
-              <Alert className="mt-6">
-                <AlertCircle />
-                <AlertDescription>
-                  Your subscription needs attention.{' '}
-                  <Link
-                    href="/app/billing"
-                    className="text-foreground underline underline-offset-4"
-                  >
-                    Open billing
-                  </Link>
-                  .
-                </AlertDescription>
-              </Alert>
-            )}
+          {blockingCards.some((card) => card.status !== 'active' && card.status !== 'trialing') && (
+            <Alert className="mt-6">
+              <AlertCircle />
+              <AlertDescription>
+                Your subscription needs attention.{' '}
+                <Link href="/app/billing" className="text-foreground underline underline-offset-4">
+                  Open billing
+                </Link>
+                .
+              </AlertDescription>
+            </Alert>
+          )}
           <PlanGrid
-            hasNonTerminal={hasNonTerminal}
-            subscription={subscription}
+            currentPlans={currentPlans}
             resolvePlanAction={resolvePlanAction}
             checkoutError={checkoutError}
           />
         </>
       )}
+    </main>
+  );
+}
+
+function PricingSkeleton() {
+  return (
+    <div
+      className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-3 lg:gap-4"
+      aria-busy="true"
+      aria-label="Loading plans"
+    >
+      {[0, 1, 2].map((i) => (
+        <Card key={i} className="flex min-h-[264px] flex-col sm:min-h-[280px]" aria-hidden="true">
+          <CardHeader className="gap-2">
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-9 w-24" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-2/3" />
+          </CardHeader>
+          <CardContent className="mt-auto">
+            <Skeleton className="h-10 w-full" />
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }
 
 function PlanGrid({
-  hasNonTerminal,
-  subscription,
+  currentPlans,
   resolvePlanAction,
   checkoutError,
 }: {
-  hasNonTerminal: boolean;
-  subscription: CurrentSubscription | null;
+  currentPlans: Set<string>;
   resolvePlanAction: (planKey: PaymentPlanKey) => PlanAction;
   checkoutError: { planKey: PaymentPlanKey; message: string; showManage: boolean } | null;
 }) {
@@ -211,7 +228,7 @@ function PlanGrid({
           name={PAYMENT_PLANS[planKey].name}
           amountCents={PAYMENT_PLANS[planKey].amountCents}
           description={PAYMENT_PLANS[planKey].description}
-          isCurrent={hasNonTerminal && subscription?.planKey === planKey}
+          isCurrent={currentPlans.has(planKey)}
           action={resolvePlanAction(planKey)}
           statusMessage={checkoutError?.planKey === planKey ? checkoutError.message : null}
           manageHref={

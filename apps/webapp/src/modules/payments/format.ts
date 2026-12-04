@@ -1,8 +1,18 @@
-import type { CurrentSubscription } from './useCurrentSubscription';
+import type { BillingCard } from './useCurrentSubscription';
 
 export type PaymentsStatus = 'disabled' | 'unconfigured' | 'enabled';
-export type SubscriptionStatus = CurrentSubscription['status'];
-type ProviderStatus = CurrentSubscription['providerStatus'];
+export type SubscriptionSummary = Pick<
+  BillingCard,
+  | 'planKey'
+  | 'status'
+  | 'providerStatus'
+  | 'currentPeriodEnd'
+  | 'endedAt'
+  | 'cancelAtPeriodEnd'
+  | 'canStartCheckout'
+>;
+export type SubscriptionStatus = SubscriptionSummary['status'];
+type ProviderStatus = SubscriptionSummary['providerStatus'];
 export type SubscriptionTone = 'positive' | 'caution' | 'critical' | 'neutral';
 
 export function formatPlanPrice(amountCents: number): string {
@@ -52,7 +62,10 @@ export interface SubscriptionPresentation {
   canRestart: boolean;
 }
 
-export function describeSubscription(input: CurrentSubscription): SubscriptionPresentation {
+export function describeSubscription(
+  input: SubscriptionSummary,
+  providerLabel: string
+): SubscriptionPresentation {
   const date = (label: SubscriptionPresentation['dateLabel'], value: number | null) => ({
     dateLabel: label,
     dateValue: value === null ? null : formatBillingDate(value),
@@ -80,7 +93,7 @@ export function describeSubscription(input: CurrentSubscription): SubscriptionPr
           input.cancelAtPeriodEnd ? 'Access ends' : null,
           input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
         ),
-        note: 'Polar could not collect the latest payment. Update your payment method in billing to keep access.',
+        note: `${providerLabel} could not collect the latest payment. Update your payment method in billing to keep access.`,
       };
     case 'incomplete':
       return {
@@ -88,7 +101,7 @@ export function describeSubscription(input: CurrentSubscription): SubscriptionPr
         label: 'Incomplete',
         tone: 'caution',
         ...date(null, null),
-        note: 'Polar has not finished setting up this subscription. Manage it in billing to finish setup.',
+        note: `${providerLabel} has not finished setting up this subscription. Manage it in billing to finish setup.`,
       };
     case 'expired':
       return {
@@ -133,7 +146,7 @@ export function describeSubscription(input: CurrentSubscription): SubscriptionPr
 }
 
 function cancellationPresentation(
-  input: CurrentSubscription,
+  input: SubscriptionSummary,
   base: { canRestart: boolean },
   date: (
     label: SubscriptionPresentation['dateLabel'],
