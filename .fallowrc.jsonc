@@ -54,6 +54,7 @@
     "**/tests/**",
     "**/test.setup.{ts,mts}",
     "**/test-utils.{ts,tsx}",
+    "services/backend/polarTestFixtures.test-support.ts",
     "**/vitest.config.{ts,mts}",
     "**/next.config.{ts,js,mjs}",
     "**/playwright.config.{ts,js}",

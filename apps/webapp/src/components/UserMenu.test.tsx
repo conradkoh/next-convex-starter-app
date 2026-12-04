@@ -12,9 +12,13 @@ import { useAuthState } from '@/modules/auth/AuthProvider';
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
   push: vi.fn(),
+  paymentsAvailable: null as boolean | null,
 }));
 
 vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: vi.fn() }));
+vi.mock('@/modules/app/useAppInfo', () => ({
+  usePaymentsAvailable: () => mocks.paymentsAvailable,
+}));
 vi.mock('@/modules/pwa-install', () => ({
   usePwaInstall: vi.fn(() => ({
     platform: 'unknown',
@@ -78,7 +82,19 @@ async function openLogoutDialog(user: ReturnType<typeof userEvent.setup>) {
 
 describe('UserMenu', () => {
   beforeEach(() => {
+    mocks.paymentsAvailable = null;
     vi.mocked(useHasPermission).mockReturnValue(false);
+  });
+
+  it('shows Billing only when payments are available', async () => {
+    mocks.paymentsAvailable = true;
+    vi.mocked(useAuthState).mockReturnValue(authenticatedState('Taylor'));
+    const user = userEvent.setup();
+    render(<UserMenu />);
+    await user.click(screen.getByRole('button', { name: 'Taylor' }));
+    const item = await screen.findByRole('menuitem', { name: 'Billing' });
+    expect(item.closest('a')).toHaveAttribute('href', '/app/billing');
+    expect(item.querySelector('svg')).toBeInTheDocument();
   });
 
   it('renders nothing when unauthenticated', () => {

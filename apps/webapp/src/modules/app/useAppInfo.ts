@@ -50,3 +50,17 @@ export function useAppVersion(): string | null {
 
   return appInfo.version;
 }
+
+/** Returns true only when the deployment has enabled a complete payment configuration. */
+export function usePaymentsAvailable(): boolean | null {
+  const { appInfo, isLoading } = useAppInfo();
+  if (isLoading || !appInfo) return null;
+  return appInfo.paymentsAvailable === true;
+}
+
+/** Returns whether the deployment allows payment setup. Missing details keep setup locked. */
+export function usePaymentsSetupEnabled(): boolean | null {
+  const { appInfo, isLoading } = useAppInfo();
+  if (isLoading || !appInfo) return null;
+  return appInfo.paymentsDetails ? appInfo.paymentsDetails.killSwitchOn === false : false;
+}

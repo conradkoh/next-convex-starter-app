@@ -199,6 +199,7 @@ This will start:
 
 ## Documentation
 
+- **[Polar.sh Payments Guide](docs/developer/polar-payments.md)** — opt-in subscription payments (off by default): configuration, webhook setup, testing and recovery.
 - **[Shadcn → Base UI Migration Guide](docs/developer/shadcn-base-ui-migration.md)** — upgrading UI components from Radix-based shadcn to Base UI (`base-vega`); includes a downstream migration playbook for forks built on this template.
 - [Testing Guide](guides/testing/testing.md)
 - [AGENTS.md](AGENTS.md) — development guidelines for agents and contributors

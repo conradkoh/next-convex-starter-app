@@ -8,9 +8,7 @@ import {
 } from 'convex-helpers/react/sessions';
 import {
   AlertCircle,
-  Check,
   CheckCircle,
-  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -22,6 +20,7 @@ import {
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { CopyValueRow } from '@/components/CopyValueRow';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -715,36 +714,6 @@ export default function GoogleAuthConfigPage() {
           </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-interface CopyValueRowProps {
-  value: string;
-  isCopied: boolean;
-  isFailed: boolean;
-  onCopy: (value: string) => void;
-}
-
-/**
- * Read-only value with a Copy control. Success swaps to Check + "Copied" (the hook resets it after 2 s).
- * A failed copy shows an inline message under this row until the next copy.
- */
-function CopyValueRow({ value, isCopied, isFailed, onCopy }: CopyValueRowProps) {
-  return (
-    <div className="space-y-1">
-      <div className="flex gap-2">
-        <Input value={value} readOnly className="font-mono text-sm" />
-        <Button variant="outline" size="sm" onClick={() => onCopy(value)}>
-          {isCopied ? <Check className="mr-1 h-4 w-4" /> : <Copy className="mr-1 h-4 w-4" />}
-          {isCopied ? 'Copied' : 'Copy'}
-        </Button>
-      </div>
-      {isFailed && (
-        <p role="alert" className="text-xs text-destructive">
-          Failed to copy to clipboard
-        </p>
-      )}
     </div>
   );
 }

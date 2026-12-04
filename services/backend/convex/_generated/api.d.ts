@@ -19,12 +19,16 @@ import type * as cleanupTasks from "../cleanupTasks.js";
 import type * as crypto from "../crypto.js";
 import type * as discussions from "../discussions.js";
 import type * as e2e from "../e2e.js";
+import type * as http from "../http.js";
 import type * as migrations from "../migrations.js";
+import type * as payments from "../payments.js";
+import type * as polarWebhook from "../polarWebhook.js";
 import type * as presentations from "../presentations.js";
 import type * as serviceDesk from "../serviceDesk.js";
 import type * as sessionActivity from "../sessionActivity.js";
 import type * as sessions from "../sessions.js";
 import type * as system_auth_google from "../system/auth/google.js";
+import type * as system_payments_polar from "../system/payments/polar.js";
 
 import type {
   ApiFromModules,
@@ -44,12 +48,16 @@ declare const fullApi: ApiFromModules<{
   crypto: typeof crypto;
   discussions: typeof discussions;
   e2e: typeof e2e;
+  http: typeof http;
   migrations: typeof migrations;
+  payments: typeof payments;
+  polarWebhook: typeof polarWebhook;
   presentations: typeof presentations;
   serviceDesk: typeof serviceDesk;
   sessionActivity: typeof sessionActivity;
   sessions: typeof sessions;
   "system/auth/google": typeof system_auth_google;
+  "system/payments/polar": typeof system_payments_polar;
 }>;
 
 /**

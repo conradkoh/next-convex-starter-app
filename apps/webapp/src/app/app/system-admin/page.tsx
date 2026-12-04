@@ -1,18 +1,24 @@
 'use client';
 
 import { getSignupConfigLabel } from '@workspace/backend/config/signupMethods';
-import { Settings, Shield, Ticket, Users } from 'lucide-react';
+import { CreditCard, Settings, Shield, Ticket, Users } from 'lucide-react';
 import { useMemo } from 'react';
 
 import { SYSTEM_ADMIN_ACCESS_PERMISSION, useHasPermission } from '@/application/auth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAppInfo } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
+import {
+  PAYMENTS_STATUS_LABEL,
+  PAYMENTS_STATUS_TONE,
+  TONE_TEXT_CLASS,
+} from '@/modules/payments/format';
 
 interface _StatusCardData {
   title: string;
   value: string;
   description: string;
+  valueTone?: string;
   icon: React.ReactNode;
 }
 
@@ -24,6 +30,23 @@ export default function AdminDashboard() {
   const authState = useAuthState();
   const hasSystemAdminAccess = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
   const { appInfo, isLoading } = useAppInfo();
+  const payments = useMemo(() => {
+    const status = appInfo?.paymentsDetails?.status ?? 'unconfigured';
+    return {
+      status,
+      label: isLoading ? '...' : PAYMENTS_STATUS_LABEL[status],
+      tone: TONE_TEXT_CLASS[PAYMENTS_STATUS_TONE[status]],
+      description: isLoading
+        ? 'Loading...'
+        : status === 'enabled'
+          ? 'Checkout and billing are live'
+          : status === 'disabled'
+            ? appInfo?.paymentsDetails?.killSwitchOn
+              ? 'Payments are off in this deployment'
+              : 'Disabled by a system administrator'
+            : 'Polar configuration required',
+    };
+  }, [appInfo, isLoading]);
 
   /**
    * Memoized status cards data to prevent unnecessary recalculations.
@@ -47,6 +70,13 @@ export default function AdminDashboard() {
         icon: <Shield className="h-4 w-4 text-muted-foreground" />,
       },
       {
+        title: 'Payments',
+        value: payments.label,
+        description: payments.description,
+        valueTone: payments.tone,
+        icon: <CreditCard className="h-4 w-4 text-muted-foreground" />,
+      },
+      {
         title: 'Sign-up Mode',
         value: getSignupConfigLabel(),
         description: 'Edit featureFlags.ts and redeploy to change',
@@ -64,7 +94,7 @@ export default function AdminDashboard() {
         icon: <Users className="h-4 w-4 text-muted-foreground" />,
       },
     ];
-  }, [authState, appInfo, hasSystemAdminAccess, isLoading]);
+  }, [authState, appInfo, hasSystemAdminAccess, isLoading, payments]);
 
   /**
    * Memoized Google auth status for system information section.
@@ -87,7 +117,7 @@ export default function AdminDashboard() {
     <div className="pt-6 space-y-4 md:space-y-6">
       {_renderHeader()}
       {_renderStatusOverview(statusCards)}
-      {_renderSystemInformation(googleAuthStatus)}
+      {_renderSystemInformation(googleAuthStatus, payments)}
     </div>
   );
 }
@@ -119,7 +149,9 @@ function _renderStatusOverview(statusCards: _StatusCardData[]) {
             {card.icon}
           </CardHeader>
           <CardContent className="pb-4">
-            <div className="text-xl md:text-2xl font-bold">{card.value}</div>
+            <div className={`text-xl md:text-2xl font-bold ${card.valueTone ?? ''}`}>
+              {card.value}
+            </div>
             <p className="text-xs text-muted-foreground">{card.description}</p>
           </CardContent>
         </Card>
@@ -131,7 +163,10 @@ function _renderStatusOverview(statusCards: _StatusCardData[]) {
 /**
  * Renders the system information section.
  */
-function _renderSystemInformation(googleAuthStatus: { text: string; className: string }) {
+function _renderSystemInformation(
+  googleAuthStatus: { text: string; className: string },
+  payments: { label: string; tone: string }
+) {
   return (
     <div className="space-y-3 md:space-y-4">
       <h2 className="text-lg md:text-xl font-semibold">System Information</h2>
@@ -147,6 +182,10 @@ function _renderSystemInformation(googleAuthStatus: { text: string; className: s
             <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
               <span className="font-medium">Google Authentication:</span>
               <span className={googleAuthStatus.className}>{googleAuthStatus.text}</span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+              <span className="font-medium">Payments:</span>
+              <span className={payments.tone}>{payments.label}</span>
             </div>
           </div>
         </CardContent>

@@ -16,6 +16,7 @@
     "modules/**/*",
     "convex/**/*.ts",
     "test.setup.ts",
+    "polarTestFixtures.test-support.ts",
     "vitest.config.mts"
   ],
   "exclude": ["convex/_generated", "node_modules", "dist"]

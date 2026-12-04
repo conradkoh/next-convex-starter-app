@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ChevronDown,
+  CreditCard,
   Loader2,
   Settings,
   Shield,
@@ -26,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { usePaymentsSetupEnabled } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 
 interface SystemAdminModule {
@@ -34,9 +36,15 @@ interface SystemAdminModule {
   icon: LucideIcon;
 }
 
+const PAYMENTS_MODULE: SystemAdminModule = {
+  href: '/app/system-admin/payments',
+  label: 'Payments',
+  icon: CreditCard,
+};
 const SYSTEM_ADMIN_MODULES: SystemAdminModule[] = [
   { href: '/app/system-admin', label: 'Dashboard', icon: Settings },
   { href: '/app/system-admin/google-auth', label: 'Google Auth Config', icon: Shield },
+  PAYMENTS_MODULE,
 ];
 
 function getActiveAdminModule(pathname: string): SystemAdminModule {
@@ -57,6 +65,10 @@ export default function SystemAdminLayout({ children }: SystemAdminLayoutProps) 
   const authState = useAuthState();
   const router = useRouter();
   const pathname = usePathname();
+  const paymentsSetupEnabled = usePaymentsSetupEnabled();
+  const visibleModules = SYSTEM_ADMIN_MODULES.filter(
+    (module) => module !== PAYMENTS_MODULE || paymentsSetupEnabled === true
+  );
 
   useEffect(() => {
     if (authState?.state === 'unauthenticated') {
@@ -78,9 +90,9 @@ export default function SystemAdminLayout({ children }: SystemAdminLayoutProps) 
       fallback={_renderSystemAdminAccessDenied()}
     >
       <div className="flex min-h-0 flex-1">
-        {_renderDesktopSidebar(pathname)}
+        {_renderDesktopSidebar(pathname, visibleModules)}
         <div className="flex min-h-0 flex-1 flex-col">
-          {_renderMobileHeader(pathname)}
+          {_renderMobileHeader(pathname, visibleModules)}
           {_renderMainContent(children)}
         </div>
       </div>
@@ -124,7 +136,7 @@ function _renderSystemAdminAccessDenied() {
   );
 }
 
-function _renderMobileHeader(pathname: string) {
+function _renderMobileHeader(pathname: string, visibleModules: SystemAdminModule[]) {
   const activeModule = getActiveAdminModule(pathname);
   const ActiveIcon = activeModule.icon;
 
@@ -142,7 +154,7 @@ function _renderMobileHeader(pathname: string) {
           <DropdownMenuContent align="start" className="w-56">
             <DropdownMenuGroup>
               <DropdownMenuLabel>System Admin</DropdownMenuLabel>
-              {SYSTEM_ADMIN_MODULES.map((module) => {
+              {visibleModules.map((module) => {
                 const Icon = module.icon;
                 const isActive = module.href === activeModule.href;
                 return (
@@ -169,10 +181,10 @@ function _renderMobileHeader(pathname: string) {
   );
 }
 
-function _renderDesktopSidebar(pathname: string) {
+function _renderDesktopSidebar(pathname: string, visibleModules: SystemAdminModule[]) {
   return (
     <div className="hidden lg:block w-64 border-r bg-muted/10 p-4">
-      {_renderSidebarContent(pathname)}
+      {_renderSidebarContent(pathname, visibleModules)}
     </div>
   );
 }
@@ -188,7 +200,7 @@ function _renderMainContent(children: React.ReactNode) {
   );
 }
 
-function _renderSidebarContent(pathname: string) {
+function _renderSidebarContent(pathname: string, visibleModules: SystemAdminModule[]) {
   const activeModule = getActiveAdminModule(pathname);
 
   return (
@@ -207,7 +219,7 @@ function _renderSidebarContent(pathname: string) {
       </div>
 
       <nav className="space-y-2">
-        {SYSTEM_ADMIN_MODULES.map((module) => {
+        {visibleModules.map((module) => {
           const Icon = module.icon;
           const isActive = module.href === activeModule.href;
           return (

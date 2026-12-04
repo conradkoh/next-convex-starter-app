@@ -1,10 +1,15 @@
 import { query } from './_generated/server';
+import { getPaymentsAvailability, type PaymentsDetails } from '../modules/payments/config';
+
+export type { PaymentsDetails } from '../modules/payments/config';
 
 // Public interfaces and types
 export interface AppInfo {
   version: string;
   googleAuthAvailable: boolean;
   googleAuthDetails: GoogleAuthDetails;
+  paymentsAvailable: boolean;
+  paymentsDetails: PaymentsDetails;
 }
 
 export interface GoogleAuthDetails {
@@ -22,8 +27,8 @@ interface _GoogleAuthConfig {
 }
 
 /**
- * Gets application information including version and authentication configuration.
- * Provides frontend components with app metadata and Google Auth availability status.
+ * Gets application information including version, authentication configuration, and payment availability.
+ * Provides frontend components with app metadata, Google Auth availability, and payment availability status.
  */
 export const get = query({
   args: {},
@@ -38,11 +43,13 @@ export const get = query({
 
     // Compute configuration status
     const googleAuthDetails = _computeGoogleAuthDetails(googleAuthConfig);
+    const payments = await getPaymentsAvailability(ctx);
 
     return {
       version: appInfo?.latestVersion || '1.0.0',
       googleAuthAvailable: googleAuthDetails.isConfiguredInDatabase && googleAuthDetails.isEnabled,
       googleAuthDetails,
+      ...payments,
     };
   },
 });

@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { UserMenu } from '@/components/UserMenu';
+import { usePaymentsAvailable } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 
 // Brand label shown in the header. Keep as a single literal: scripts/branding.ts
@@ -18,6 +19,7 @@ const APP_SHORT_NAME = 'Next Convex';
  */
 export function Navigation() {
   const authState = useAuthState();
+  const paymentsAvailable = usePaymentsAvailable();
 
   /**
    * Memoized authentication status to prevent unnecessary re-renders.
@@ -46,7 +48,16 @@ export function Navigation() {
           )}
         </div>
         <nav className="flex items-center justify-between w-full">
-          <div className="flex gap-6 text-sm">{/* Navigation links removed */}</div>
+          <div className="flex min-w-0 gap-4 text-sm sm:gap-6">
+            {paymentsAvailable === true && (
+              <Link
+                href="/pricing"
+                className="inline-flex items-center whitespace-nowrap text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Pricing
+              </Link>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             {_renderAuthSection(authStatus.isLoading, authStatus.isAuthenticated)}
           </div>
