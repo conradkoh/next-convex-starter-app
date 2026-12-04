@@ -21,10 +21,37 @@ export function getAttempt(ctx: QueryCtx | MutationCtx, userId: Id<'users'>) {
     .unique();
 }
 
+/** Retire only the issued reservation for the exact completed provider session and scope. */
+// fallow-ignore-next-line complexity
+export async function settleCompletedCheckout(
+  ctx: MutationCtx,
+  args: { userId: Id<'users'>; scope: PaymentScope; checkoutId: string }
+): Promise<boolean> {
+  const row = await getAttempt(ctx, args.userId);
+  if (
+    !row ||
+    row.state.phase !== 'issued' ||
+    row.state.checkoutId !== args.checkoutId ||
+    row.provider !== args.scope.provider ||
+    row.environment !== args.scope.environment ||
+    row.organizationId !== args.scope.organizationId ||
+    row.userId !== args.userId
+  )
+    return false;
+  await ctx.db.delete('payment_checkoutAttempts', row._id);
+  return true;
+}
+
 /** Claims an unreserved user slot or replaces an expired creating claim. */
 export async function claimAttempt(
   ctx: MutationCtx,
-  args: { userId: Id<'users'>; scope: PaymentScope; planKey: PaymentPlanKey; catalogId: string; now: number }
+  args: {
+    userId: Id<'users'>;
+    scope: PaymentScope;
+    planKey: PaymentPlanKey;
+    catalogId: string;
+    now: number;
+  }
 ): Promise<{ claimId: Id<'payment_checkoutAttempts'> }> {
   const existing = await getAttempt(ctx, args.userId);
   if (existing) {
@@ -62,7 +89,8 @@ export async function releaseClaim(
   userId: Id<'users'>
 ): Promise<void> {
   const row = await ctx.db.get('payment_checkoutAttempts', claimId);
-  if (row?.userId === userId && row.state.phase === 'creating') await ctx.db.delete('payment_checkoutAttempts', claimId);
+  if (row?.userId === userId && row.state.phase === 'creating')
+    await ctx.db.delete('payment_checkoutAttempts', claimId);
 }
 
 /** Replaces the exact issued attempt with a fresh creating claim. */

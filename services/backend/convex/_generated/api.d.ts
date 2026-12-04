@@ -27,6 +27,7 @@ import type * as presentations from "../presentations.js";
 import type * as serviceDesk from "../serviceDesk.js";
 import type * as sessionActivity from "../sessionActivity.js";
 import type * as sessions from "../sessions.js";
+import type * as stripeWebhook from "../stripeWebhook.js";
 import type * as system_auth_google from "../system/auth/google.js";
 import type * as system_payments_polar from "../system/payments/polar.js";
 import type * as system_payments_selection from "../system/payments/selection.js";
@@ -58,6 +59,7 @@ declare const fullApi: ApiFromModules<{
   serviceDesk: typeof serviceDesk;
   sessionActivity: typeof sessionActivity;
   sessions: typeof sessions;
+  stripeWebhook: typeof stripeWebhook;
   "system/auth/google": typeof system_auth_google;
   "system/payments/polar": typeof system_payments_polar;
   "system/payments/selection": typeof system_payments_selection;
