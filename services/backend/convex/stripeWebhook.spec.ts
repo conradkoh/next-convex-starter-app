@@ -60,6 +60,29 @@ async function configure() {
 }
 
 describe('Stripe subscription webhook', () => {
+  test('returns 404 when Stripe is unconfigured, disabled or payments are locked', async () => {
+    const stub = stubStripeApi({});
+    try {
+      expect((await t.fetch(PATH, { method: 'POST' })).status).toBe(404);
+      await configure();
+      featureFlags.disablePayments = true;
+      expect((await t.fetch(PATH, { method: 'POST' })).status).toBe(404);
+      featureFlags.disablePayments = false;
+      await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query('payment_providerConfigs')
+          .withIndex('by_provider', (q) => q.eq('provider', 'stripe'))
+          .unique();
+        if (!row) throw new Error('Stripe config missing');
+        await ctx.db.patch('payment_providerConfigs', row._id, { enabled: false });
+      });
+      expect((await t.fetch(PATH, { method: 'POST' })).status).toBe(404);
+      expect(stub.calls).toHaveLength(0);
+    } finally {
+      stub.restore();
+    }
+  });
+
   test.each([
     ['active', 'active', 3],
     ['trialing', 'trialing', 3],
@@ -78,11 +101,13 @@ describe('Stripe subscription webhook', () => {
       { id: `evt_${rawStatus}` }
     );
     const body = JSON.stringify(event);
-    const signature = await signStripePayload(
+    const signedHeader = await signStripePayload(
       `whsec_${'A'.repeat(24)}`,
       body,
       Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000)
     );
+    const [timestampField, validSignature] = signedHeader.split(',');
+    const signature = `${timestampField},v1=${'0'.repeat(64)},${validSignature}`;
     const subscription = makeStripeSubscription({
       id: subId,
       status: rawStatus,
@@ -124,11 +149,13 @@ describe('Stripe subscription webhook', () => {
       makeStripeSubscription({ metadata: { userId } })
     );
     const body = JSON.stringify(event);
-    const signature = await signStripePayload(
+    const signedHeader = await signStripePayload(
       `whsec_${'A'.repeat(24)}`,
       body,
       Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000)
     );
+    const [timestampField, validSignature] = signedHeader.split(',');
+    const signature = `${timestampField},v1=${'0'.repeat(64)},${validSignature}`;
     const stub = stubStripeApi({
       [`GET ${BASE}/v1/subscriptions/sub_fixture_001`]: Response.json(
         makeStripeSubscription({ metadata: { userId } })
@@ -222,6 +249,138 @@ describe('Stripe subscription webhook', () => {
       });
       expect(unknown.status).toBe(202);
       expect(stub.calls).toHaveLength(0);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('rejects malformed signatures, timestamps, payloads and oversized requests before provider reads', async () => {
+    const userId = await configure();
+    const timestamp = Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000);
+    const event = makeStripeEvent(
+      'customer.subscription.created',
+      makeStripeSubscription({ metadata: { userId } })
+    );
+    const body = JSON.stringify(event);
+    const signature = (value: string) => ({
+      method: 'POST',
+      headers: { 'stripe-signature': value },
+      body,
+    });
+    const stub = stubStripeApi({});
+    try {
+      const cases: [string, RequestInit, number][] = [
+        ['missing signature', { method: 'POST', body }, 400],
+        ['oversized header', signature(`t=${timestamp},v1=${'0'.repeat(4100)}`), 400],
+        ['malformed timestamp', signature(`t=nope,v1=${'0'.repeat(64)}`), 400],
+        ['malformed signature', signature(`t=${timestamp},v1=nope`), 400],
+        ['old timestamp', signature(`t=${timestamp - 301},v1=${'0'.repeat(64)}`), 400],
+        ['future timestamp', signature(`t=${timestamp + 301},v1=${'0'.repeat(64)}`), 400],
+        [
+          'oversized body',
+          {
+            method: 'POST',
+            headers: { 'stripe-signature': `t=${timestamp},v1=${'0'.repeat(64)}` },
+            body: 'x'.repeat(256 * 1024 + 1),
+          },
+          413,
+        ],
+      ];
+      for (const [, init, expected] of cases)
+        expect((await t.fetch(PATH, init)).status).toBe(expected);
+
+      const malformedBody = '{';
+      const malformedSignature = await signStripePayload(
+        `whsec_${'A'.repeat(24)}`,
+        malformedBody,
+        timestamp
+      );
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': malformedSignature },
+            body: malformedBody,
+          })
+        ).status
+      ).toBe(400);
+      const wrongSecret = await signStripePayload('whsec_wrong_secret', body, timestamp);
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': wrongSecret },
+            body,
+          })
+        ).status
+      ).toBe(400);
+      const wrongVersionBody = JSON.stringify({ ...event, api_version: 'wrong' });
+      const wrongVersionSig = await signStripePayload(
+        `whsec_${'A'.repeat(24)}`,
+        wrongVersionBody,
+        timestamp
+      );
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': wrongVersionSig },
+            body: wrongVersionBody,
+          })
+        ).status
+      ).toBe(400);
+      const wrongModeBody = JSON.stringify({ ...event, livemode: true });
+      const wrongModeSig = await signStripePayload(
+        `whsec_${'A'.repeat(24)}`,
+        wrongModeBody,
+        timestamp
+      );
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': wrongModeSig },
+            body: wrongModeBody,
+          })
+        ).status
+      ).toBe(400);
+      const malformedEventBody = JSON.stringify(
+        makeStripeEvent('customer.subscription.created', {
+          id: 'wrong',
+          customer: 'cus_fixture_001',
+        })
+      );
+      const malformedEventSig = await signStripePayload(
+        `whsec_${'A'.repeat(24)}`,
+        malformedEventBody,
+        timestamp
+      );
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': malformedEventSig },
+            body: malformedEventBody,
+          })
+        ).status
+      ).toBe(400);
+      expect(stub.calls).toHaveLength(0);
+      const acceptedTimestamp = timestamp - 299;
+      const acceptedSig = await signStripePayload(
+        `whsec_${'A'.repeat(24)}`,
+        body,
+        acceptedTimestamp
+      );
+      expect(
+        (
+          await t.fetch(PATH, {
+            method: 'POST',
+            headers: { 'stripe-signature': acceptedSig },
+            body,
+          })
+        ).status
+      ).toBe(503);
+      expect(stub.calls).toHaveLength(2);
     } finally {
       stub.restore();
     }
