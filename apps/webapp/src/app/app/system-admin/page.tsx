@@ -49,8 +49,18 @@ export default function AdminDashboard() {
       },
       {
         title: 'Payments',
-        value: isLoading ? '...' : PAYMENTS_STATUS_LABEL[appInfo?.paymentsDetails?.status ?? 'unconfigured'],
-        description: isLoading ? 'Loading...' : appInfo?.paymentsDetails?.status === 'enabled' ? 'Checkout and billing are live' : appInfo?.paymentsDetails?.status === 'disabled' ? appInfo.paymentsDetails.killSwitchOn ? 'Payments are off in this deployment' : 'Disabled by a system administrator' : 'Polar configuration required',
+        value: isLoading
+          ? '...'
+          : PAYMENTS_STATUS_LABEL[appInfo?.paymentsDetails?.status ?? 'unconfigured'],
+        description: isLoading
+          ? 'Loading...'
+          : appInfo?.paymentsDetails?.status === 'enabled'
+            ? 'Checkout and billing are live'
+            : appInfo?.paymentsDetails?.status === 'disabled'
+              ? appInfo.paymentsDetails.killSwitchOn
+                ? 'Payments are off in this deployment'
+                : 'Disabled by a system administrator'
+              : 'Polar configuration required',
         icon: <CreditCard className="h-4 w-4 text-muted-foreground" />,
       },
       {
@@ -92,7 +102,12 @@ export default function AdminDashboard() {
 
   const paymentsStatus = appInfo?.paymentsDetails?.status ?? 'unconfigured';
   const paymentsStatusText = isLoading ? '...' : PAYMENTS_STATUS_LABEL[paymentsStatus];
-  const paymentsTone = paymentsStatus === 'enabled' ? 'text-green-600 dark:text-green-400' : paymentsStatus === 'disabled' ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400';
+  const paymentsTone =
+    paymentsStatus === 'enabled'
+      ? 'text-green-600 dark:text-green-400'
+      : paymentsStatus === 'disabled'
+        ? 'text-yellow-600 dark:text-yellow-400'
+        : 'text-red-600 dark:text-red-400';
 
   return (
     <div className="pt-6 space-y-4 md:space-y-6">
@@ -142,7 +157,11 @@ function _renderStatusOverview(statusCards: _StatusCardData[]) {
 /**
  * Renders the system information section.
  */
-function _renderSystemInformation(googleAuthStatus: { text: string; className: string }, paymentsText: string, paymentsTone: string) {
+function _renderSystemInformation(
+  googleAuthStatus: { text: string; className: string },
+  paymentsText: string,
+  paymentsTone: string
+) {
   return (
     <div className="space-y-3 md:space-y-4">
       <h2 className="text-lg md:text-xl font-semibold">System Information</h2>
@@ -159,7 +178,10 @@ function _renderSystemInformation(googleAuthStatus: { text: string; className: s
               <span className="font-medium">Google Authentication:</span>
               <span className={googleAuthStatus.className}>{googleAuthStatus.text}</span>
             </div>
-            <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2"><span className="font-medium">Payments:</span><span className={paymentsTone}>{paymentsText}</span></div>
+            <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-2">
+              <span className="font-medium">Payments:</span>
+              <span className={paymentsTone}>{paymentsText}</span>
+            </div>
           </div>
         </CardContent>
       </Card>

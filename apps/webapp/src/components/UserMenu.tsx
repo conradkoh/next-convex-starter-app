@@ -206,7 +206,14 @@ function _renderUserDropdownMenu(
           <Link href="/app">
             <DropdownMenuItem className="cursor-pointer">Dashboard</DropdownMenuItem>
           </Link>
-          {paymentsAvailable && <Link href="/app/billing"><DropdownMenuItem className="cursor-pointer"><CreditCard className="h-4 w-4" />Billing</DropdownMenuItem></Link>}
+          {paymentsAvailable && (
+            <Link href="/app/billing">
+              <DropdownMenuItem className="cursor-pointer">
+                <CreditCard className="h-4 w-4" />
+                Billing
+              </DropdownMenuItem>
+            </Link>
+          )}
           {showAdminLink && (
             <Link href="/app/admin">
               <DropdownMenuItem className="cursor-pointer">

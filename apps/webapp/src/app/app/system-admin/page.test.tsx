@@ -3,11 +3,38 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import AdminDashboard from './page';
 
-const mocks = vi.hoisted(() => ({ loading: false, status: 'disabled' as 'disabled' | 'unconfigured' | 'enabled' }));
-vi.mock('@/modules/app/useAppInfo', () => ({ useAppInfo: () => ({ isLoading: mocks.loading, appInfo: { version: '1.0.0', googleAuthAvailable: true, googleAuthDetails: { isConfiguredInDatabase: true, isEnabled: true, hasClientId: true, hasClientSecret: true }, paymentsAvailable: mocks.status === 'enabled', paymentsDetails: { status: mocks.status, killSwitchOn: mocks.status === 'disabled' } } }) }));
-vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: () => ({ state: 'authenticated' }) }));
-vi.mock('@/application/auth', () => ({ useHasPermission: () => true, SYSTEM_ADMIN_ACCESS_PERMISSION: 'system_admin:access' }));
-beforeEach(() => { mocks.loading = false; mocks.status = 'disabled'; });
+const mocks = vi.hoisted(() => ({
+  loading: false,
+  status: 'disabled' as 'disabled' | 'unconfigured' | 'enabled',
+}));
+vi.mock('@/modules/app/useAppInfo', () => ({
+  useAppInfo: () => ({
+    isLoading: mocks.loading,
+    appInfo: {
+      version: '1.0.0',
+      googleAuthAvailable: true,
+      googleAuthDetails: {
+        isConfiguredInDatabase: true,
+        isEnabled: true,
+        hasClientId: true,
+        hasClientSecret: true,
+      },
+      paymentsAvailable: mocks.status === 'enabled',
+      paymentsDetails: { status: mocks.status, killSwitchOn: mocks.status === 'disabled' },
+    },
+  }),
+}));
+vi.mock('@/modules/auth/AuthProvider', () => ({
+  useAuthState: () => ({ state: 'authenticated' }),
+}));
+vi.mock('@/application/auth', () => ({
+  useHasPermission: () => true,
+  SYSTEM_ADMIN_ACCESS_PERMISSION: 'system_admin:access',
+}));
+beforeEach(() => {
+  mocks.loading = false;
+  mocks.status = 'disabled';
+});
 describe('System admin dashboard payments status', () => {
   it('shows Disabled in the payments card and information row', () => {
     render(<AdminDashboard />);
@@ -25,7 +52,9 @@ describe('System admin dashboard payments status', () => {
     render(<AdminDashboard />);
     const paymentsRow = screen.getByText('Payments:').parentElement;
     expect(paymentsRow?.lastElementChild).toHaveTextContent('...');
-    const paymentsCard = screen.getByText('Payments', { exact: true }).closest('[data-slot="card"]');
+    const paymentsCard = screen
+      .getByText('Payments', { exact: true })
+      .closest('[data-slot="card"]');
     expect(paymentsCard).toHaveTextContent('...');
     expect(paymentsCard).toHaveTextContent('Loading...');
   });

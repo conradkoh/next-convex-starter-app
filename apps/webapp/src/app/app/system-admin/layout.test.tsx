@@ -6,11 +6,26 @@ import SystemAdminLayout from './layout';
 
 const mocks = vi.hoisted(() => ({ setup: null as boolean | null, pathname: '/app/system-admin' }));
 vi.mock('@/modules/app/useAppInfo', () => ({ usePaymentsSetupEnabled: () => mocks.setup }));
-vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: () => ({ state: 'authenticated', user: { name: 'Admin' } }) }));
-vi.mock('@/application/auth', () => ({ RequirePermission: ({ children }: { children: ReactNode }) => <>{children}</>, SYSTEM_ADMIN_ACCESS_PERMISSION: 'system_admin:access' }));
-vi.mock('next/navigation', () => ({ usePathname: () => mocks.pathname, useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
-beforeEach(() => { mocks.setup = false; mocks.pathname = '/app/system-admin'; });
+vi.mock('@/modules/auth/AuthProvider', () => ({
+  useAuthState: () => ({ state: 'authenticated', user: { name: 'Admin' } }),
+}));
+vi.mock('@/application/auth', () => ({
+  RequirePermission: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SYSTEM_ADMIN_ACCESS_PERMISSION: 'system_admin:access',
+}));
+vi.mock('next/navigation', () => ({
+  usePathname: () => mocks.pathname,
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+beforeEach(() => {
+  mocks.setup = false;
+  mocks.pathname = '/app/system-admin';
+});
 
 describe('SystemAdminLayout payments navigation', () => {
   it.each([null, false])('hides Payments when setup is %s', (setup) => {

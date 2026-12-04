@@ -4,19 +4,77 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PaymentsAdminPage from './page';
 
-const mocks = vi.hoisted(() => ({ loading: false, appInfo: { paymentsDetails: { status: 'disabled', killSwitchOn: true } } as unknown, query: { config: null, webhookUrl: null } as unknown, save: vi.fn(), toggle: vi.fn(), test: vi.fn(), reset: vi.fn() }));
-const completeConfig = () => ({ provider: 'polar', enabled: false, environment: 'sandbox', organizationId: 'org-id', appOrigin: 'https://example.test', productIds: { basic: 'prod-basic', pro: 'prod-pro', business: 'prod-business' }, hasAccessToken: true, hasWebhookSecret: true, accessToken: 'fixture-secret', webhookSecret: 'fixture-webhook-secret', configuredBy: 'user', configuredAt: 10, revision: 'rev-7' });
-vi.mock('@/modules/app/useAppInfo', () => ({ useAppInfo: () => ({ isLoading: mocks.loading, appInfo: mocks.appInfo }) }));
-vi.mock('@workspace/backend/convex/_generated/api', () => ({ api: { system: { payments: { polar: { getConfig: 'getConfig', updateConfig: 'updateConfig', toggleEnabled: 'toggleEnabled', testConfig: 'testConfig', resetConfig: 'resetConfig' } } } } }));
-vi.mock('convex-helpers/react/sessions', () => ({ useSessionQuery: () => mocks.query, useSessionMutation: (ref: string) => ref === 'updateConfig' ? mocks.save : ref === 'toggleEnabled' ? mocks.toggle : mocks.reset, useSessionAction: () => mocks.test }));
-vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
-beforeEach(() => { mocks.loading = false; mocks.appInfo = { paymentsDetails: { status: 'disabled', killSwitchOn: true } }; mocks.query = { config: null, webhookUrl: null }; mocks.save.mockReset(); mocks.toggle.mockReset(); mocks.test.mockReset(); mocks.reset.mockReset(); });
+const mocks = vi.hoisted(() => ({
+  loading: false,
+  appInfo: { paymentsDetails: { status: 'disabled', killSwitchOn: true } } as unknown,
+  query: { config: null, webhookUrl: null } as unknown,
+  save: vi.fn(),
+  toggle: vi.fn(),
+  test: vi.fn(),
+  reset: vi.fn(),
+}));
+const completeConfig = () => ({
+  provider: 'polar',
+  enabled: false,
+  environment: 'sandbox',
+  organizationId: 'org-id',
+  appOrigin: 'https://example.test',
+  productIds: { basic: 'prod-basic', pro: 'prod-pro', business: 'prod-business' },
+  hasAccessToken: true,
+  hasWebhookSecret: true,
+  accessToken: 'fixture-secret',
+  webhookSecret: 'fixture-webhook-secret',
+  configuredBy: 'user',
+  configuredAt: 10,
+  revision: 'rev-7',
+});
+vi.mock('@/modules/app/useAppInfo', () => ({
+  useAppInfo: () => ({ isLoading: mocks.loading, appInfo: mocks.appInfo }),
+}));
+vi.mock('@workspace/backend/convex/_generated/api', () => ({
+  api: {
+    system: {
+      payments: {
+        polar: {
+          getConfig: 'getConfig',
+          updateConfig: 'updateConfig',
+          toggleEnabled: 'toggleEnabled',
+          testConfig: 'testConfig',
+          resetConfig: 'resetConfig',
+        },
+      },
+    },
+  },
+}));
+vi.mock('convex-helpers/react/sessions', () => ({
+  useSessionQuery: () => mocks.query,
+  useSessionMutation: (ref: string) =>
+    ref === 'updateConfig' ? mocks.save : ref === 'toggleEnabled' ? mocks.toggle : mocks.reset,
+  useSessionAction: () => mocks.test,
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+beforeEach(() => {
+  mocks.loading = false;
+  mocks.appInfo = { paymentsDetails: { status: 'disabled', killSwitchOn: true } };
+  mocks.query = { config: null, webhookUrl: null };
+  mocks.save.mockReset();
+  mocks.toggle.mockReset();
+  mocks.test.mockReset();
+  mocks.reset.mockReset();
+});
 
 describe('PaymentsAdminPage', () => {
   it('shows the locked state when the deployment kill switch is on', () => {
     render(<PaymentsAdminPage />);
     expect(screen.getByText('Payments are disabled in this deployment')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to System Admin' })).toHaveAttribute('href', '/app/system-admin');
+    expect(screen.getByRole('link', { name: 'Back to System Admin' })).toHaveAttribute(
+      'href',
+      '/app/system-admin'
+    );
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
   it('treats missing payment details as locked', () => {
@@ -28,7 +86,10 @@ describe('PaymentsAdminPage', () => {
     mocks.appInfo = { paymentsDetails: { status: 'unconfigured', killSwitchOn: false } };
     render(<PaymentsAdminPage />);
     expect(screen.getByRole('heading', { name: 'Payment Configuration' })).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: 'Payments' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('switch', { name: 'Payments' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
     expect(screen.getByLabelText('Environment')).toBeInTheDocument();
     expect(screen.getByLabelText('App origin')).toHaveValue('');
     expect(screen.getByLabelText('Organization ID')).toHaveValue('');
@@ -37,12 +98,29 @@ describe('PaymentsAdminPage', () => {
     expect(screen.getByLabelText('Basic product ID')).toHaveValue('');
     expect(screen.getByLabelText('Pro product ID')).toHaveValue('');
     expect(screen.getByLabelText('Business product ID')).toHaveValue('');
-    expect(screen.getByLabelText('Webhook URL')).toHaveValue('Available after the deployment URL is set');
+    expect(screen.getByLabelText('Webhook URL')).toHaveValue(
+      'Available after the deployment URL is set'
+    );
     expect(screen.queryByRole('button', { name: 'Reset Configuration' })).not.toBeInTheDocument();
   });
   it('shows saved secrets as bullets and never exposes a saved value', async () => {
     mocks.appInfo = { paymentsDetails: { status: 'enabled', killSwitchOn: false } };
-    mocks.query = { webhookUrl: 'https://example.test/webhooks/polar', config: { provider: 'polar', enabled: true, environment: 'sandbox', organizationId: 'org', appOrigin: 'https://example.test', productIds: { basic: 'a', pro: 'b', business: 'c' }, hasAccessToken: true, hasWebhookSecret: true, configuredBy: 'user', configuredAt: 10, revision: 'rev' } };
+    mocks.query = {
+      webhookUrl: 'https://example.test/webhooks/polar',
+      config: {
+        provider: 'polar',
+        enabled: true,
+        environment: 'sandbox',
+        organizationId: 'org',
+        appOrigin: 'https://example.test',
+        productIds: { basic: 'a', pro: 'b', business: 'c' },
+        hasAccessToken: true,
+        hasWebhookSecret: true,
+        configuredBy: 'user',
+        configuredAt: 10,
+        revision: 'rev',
+      },
+    };
     render(<PaymentsAdminPage />);
     expect(await screen.findByLabelText('Access token')).toHaveValue('•'.repeat(32));
     expect(document.body).not.toHaveTextContent('fixture-secret');
@@ -53,7 +131,15 @@ describe('PaymentsAdminPage', () => {
     mocks.appInfo = { paymentsDetails: { status: 'unconfigured', killSwitchOn: false } };
     render(<PaymentsAdminPage />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Save Configuration' }));
-    for (const label of ['App origin', 'Organization ID', 'Access token', 'Webhook secret', 'Basic product ID', 'Pro product ID', 'Business product ID']) {
+    for (const label of [
+      'App origin',
+      'Organization ID',
+      'Access token',
+      'Webhook secret',
+      'Basic product ID',
+      'Pro product ID',
+      'Business product ID',
+    ]) {
       expect(screen.getByText(`${label} is required`)).toBeInTheDocument();
       const field = screen.getByLabelText(label);
       expect(field).toHaveAttribute('aria-invalid', 'true');
@@ -65,7 +151,13 @@ describe('PaymentsAdminPage', () => {
 
   it('maps backend product validation to one Pro field message', async () => {
     mocks.appInfo = { paymentsDetails: { status: 'unconfigured', killSwitchOn: false } };
-    mocks.save.mockRejectedValue({ data: { code: 'INVALID_INPUT', message: 'Pro product ID is invalid.', details: { field: 'productIds.pro' } } });
+    mocks.save.mockRejectedValue({
+      data: {
+        code: 'INVALID_INPUT',
+        message: 'Pro product ID is invalid.',
+        details: { field: 'productIds.pro' },
+      },
+    });
     render(<PaymentsAdminPage />);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('App origin'), 'https://example.test');
@@ -92,14 +184,26 @@ describe('PaymentsAdminPage', () => {
     await waitFor(() => expect(screen.getByLabelText('Organization ID')).toHaveValue('org-id'));
     await userEvent.setup().type(screen.getByLabelText('Organization ID'), '-edited');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Save Configuration' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('This configuration changed in another session. Reload the saved values before saving again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This configuration changed in another session. Reload the saved values before saving again.'
+    );
     expect(screen.getByRole('button', { name: 'Reload saved values' })).toBeInTheDocument();
   });
 
   it('renders test success and failure, then clears each result after editing', async () => {
     mocks.appInfo = { paymentsDetails: { status: 'enabled', killSwitchOn: false } };
     mocks.query = { webhookUrl: null, config: completeConfig() };
-    mocks.test.mockResolvedValueOnce({ success: true, message: 'All products are ready.', details: { issues: [] } }).mockResolvedValueOnce({ success: false, message: 'Check these fields.', details: { issues: ['Pro product ID: product was not found.'] } });
+    mocks.test
+      .mockResolvedValueOnce({
+        success: true,
+        message: 'All products are ready.',
+        details: { issues: [] },
+      })
+      .mockResolvedValueOnce({
+        success: false,
+        message: 'Check these fields.',
+        details: { issues: ['Pro product ID: product was not found.'] },
+      });
     render(<PaymentsAdminPage />);
     const user = userEvent.setup();
     await waitFor(() => expect(screen.getByLabelText('Organization ID')).toHaveValue('org-id'));
@@ -142,7 +246,9 @@ describe('PaymentsAdminPage', () => {
     render(<PaymentsAdminPage />);
     const toggle = await screen.findByRole('switch', { name: 'Payments' });
     await userEvent.setup().click(toggle);
-    await waitFor(() => expect(mocks.toggle).toHaveBeenCalledWith({ enabled: true, expectedRevision: 'rev-7' }));
+    await waitFor(() =>
+      expect(mocks.toggle).toHaveBeenCalledWith({ enabled: true, expectedRevision: 'rev-7' })
+    );
   });
 
   it('cancels reset without changing config, returns focus, and confirms with the revision', async () => {
@@ -160,7 +266,9 @@ describe('PaymentsAdminPage', () => {
     expect(mocks.reset).not.toHaveBeenCalled();
 
     await user.click(resetButton);
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reset configuration' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reset configuration' })
+    );
     await waitFor(() => expect(mocks.reset).toHaveBeenCalledWith({ expectedRevision: 'rev-7' }));
   });
 
@@ -181,7 +289,10 @@ describe('PaymentsAdminPage', () => {
     expect(screen.getByLabelText('Webhook secret')).toHaveAttribute('type', 'text');
     await user.click(screen.getByRole('button', { name: 'Test Configuration' }));
     await waitFor(() => expect(mocks.test).toHaveBeenCalled());
-    expect(mocks.test.mock.calls[0]?.[0]).toMatchObject({ accessToken: undefined, webhookSecret: undefined });
+    expect(mocks.test.mock.calls[0]?.[0]).toMatchObject({
+      accessToken: undefined,
+      webhookSecret: undefined,
+    });
     expect(JSON.stringify(mocks.test.mock.calls[0]?.[0])).not.toContain('fixture-secret');
     expect(JSON.stringify(mocks.test.mock.calls[0]?.[0])).not.toContain('fixture-webhook-secret');
   });
@@ -198,7 +309,9 @@ describe('PaymentsAdminPage', () => {
     });
     expect(writeText).toHaveBeenCalledWith('https://example.test/webhooks/polar');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     vi.useRealTimers();
   });

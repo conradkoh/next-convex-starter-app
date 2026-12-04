@@ -48,7 +48,16 @@ export function Navigation() {
           )}
         </div>
         <nav className="flex items-center justify-between w-full">
-          <div className="flex min-w-0 gap-4 text-sm sm:gap-6">{paymentsAvailable === true && <Link href="/pricing" className="inline-flex items-center whitespace-nowrap text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">Pricing</Link>}</div>
+          <div className="flex min-w-0 gap-4 text-sm sm:gap-6">
+            {paymentsAvailable === true && (
+              <Link
+                href="/pricing"
+                className="inline-flex items-center whitespace-nowrap text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Pricing
+              </Link>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             {_renderAuthSection(authStatus.isLoading, authStatus.isAuthenticated)}
           </div>

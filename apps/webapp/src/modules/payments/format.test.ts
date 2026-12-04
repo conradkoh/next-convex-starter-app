@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { describeSubscription, formatPlanPrice } from './format';
 
-const base = { planKey: 'basic' as const, providerStatus: 'active' as const, currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+const base = {
+  planKey: 'basic' as const,
+  providerStatus: 'active' as const,
+  currentPeriodEnd: Date.UTC(2027, 2, 4),
+  endedAt: null,
+  cancelAtPeriodEnd: false,
+  canStartCheckout: false,
+};
 
 describe('subscription formatting', () => {
   it.each([
@@ -16,20 +23,54 @@ describe('subscription formatting', () => {
     ['expired', 'incomplete_expired', false, 'Expired', 'critical', null],
     ['canceled', 'canceled', true, 'Canceled', 'neutral', 'Access ends'],
     ['active', 'active', true, 'Cancels at period end', 'caution', 'Access ends'],
-  ] as const)('%s / %s maps to %s', (status, providerStatus, cancelAtPeriodEnd, label, tone, dateLabel) => {
-    const presentation = describeSubscription({ ...base, status, providerStatus, cancelAtPeriodEnd });
-    expect(presentation).toMatchObject({ label, tone, dateLabel });
-  });
+  ] as const)(
+    '%s / %s maps to %s',
+    (status, providerStatus, cancelAtPeriodEnd, label, tone, dateLabel) => {
+      const presentation = describeSubscription({
+        ...base,
+        status,
+        providerStatus,
+        cancelAtPeriodEnd,
+      });
+      expect(presentation).toMatchObject({ label, tone, dateLabel });
+    }
+  );
   it('formats plan price without cents', () => expect(formatPlanPrice(2500)).toBe('$25'));
-  it('uses the trial note', () => expect(describeSubscription({ ...base, status: 'trialing', providerStatus: 'trialing' }).note).toBe('Trial access is active until the renewal date.'));
+  it('uses the trial note', () =>
+    expect(
+      describeSubscription({ ...base, status: 'trialing', providerStatus: 'trialing' }).note
+    ).toBe('Trial access is active until the renewal date.'));
   it('shows Access ended only when the backend recorded an end date', () => {
-    expect(describeSubscription({ ...base, status: 'expired', providerStatus: 'incomplete_expired', endedAt: Date.UTC(2027, 2, 4) })).toMatchObject({ dateLabel: 'Access ended', dateValue: 'Mar 4, 2027' });
-    expect(describeSubscription({ ...base, status: 'canceled', providerStatus: 'canceled', endedAt: Date.UTC(2027, 2, 4), cancelAtPeriodEnd: false })).toMatchObject({ dateLabel: 'Access ended', dateValue: 'Mar 4, 2027' });
+    expect(
+      describeSubscription({
+        ...base,
+        status: 'expired',
+        providerStatus: 'incomplete_expired',
+        endedAt: Date.UTC(2027, 2, 4),
+      })
+    ).toMatchObject({ dateLabel: 'Access ended', dateValue: 'Mar 4, 2027' });
+    expect(
+      describeSubscription({
+        ...base,
+        status: 'canceled',
+        providerStatus: 'canceled',
+        endedAt: Date.UTC(2027, 2, 4),
+        cancelAtPeriodEnd: false,
+      })
+    ).toMatchObject({ dateLabel: 'Access ended', dateValue: 'Mar 4, 2027' });
   });
   it.each([
-    ['past_due', 'past_due', 'Polar could not collect the latest payment. Update your payment method in billing to keep access.'],
+    [
+      'past_due',
+      'past_due',
+      'Polar could not collect the latest payment. Update your payment method in billing to keep access.',
+    ],
     ['active', 'paused', 'This subscription is paused. Manage it in billing to resume it.'],
-    ['incomplete', 'incomplete', 'Polar has not finished setting up this subscription. Manage it in billing to finish setup.'],
+    [
+      'incomplete',
+      'incomplete',
+      'Polar has not finished setting up this subscription. Manage it in billing to finish setup.',
+    ],
     ['canceled', 'canceled', 'This subscription has ended.'],
     ['expired', 'incomplete_expired', 'This subscription has ended.'],
   ] as const)('uses the exact %s note', (status, providerStatus, note) => {

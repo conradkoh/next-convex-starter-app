@@ -16,7 +16,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: vi.fn() }));
-vi.mock('@/modules/app/useAppInfo', () => ({ usePaymentsAvailable: () => mocks.paymentsAvailable }));
+vi.mock('@/modules/app/useAppInfo', () => ({
+  usePaymentsAvailable: () => mocks.paymentsAvailable,
+}));
 vi.mock('@/modules/pwa-install', () => ({
   usePwaInstall: vi.fn(() => ({
     platform: 'unknown',

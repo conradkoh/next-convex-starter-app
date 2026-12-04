@@ -36,7 +36,11 @@ interface SystemAdminModule {
   icon: LucideIcon;
 }
 
-const PAYMENTS_MODULE: SystemAdminModule = { href: '/app/system-admin/payments', label: 'Payments', icon: CreditCard };
+const PAYMENTS_MODULE: SystemAdminModule = {
+  href: '/app/system-admin/payments',
+  label: 'Payments',
+  icon: CreditCard,
+};
 const SYSTEM_ADMIN_MODULES: SystemAdminModule[] = [
   { href: '/app/system-admin', label: 'Dashboard', icon: Settings },
   { href: '/app/system-admin/google-auth', label: 'Google Auth Config', icon: Shield },
@@ -62,7 +66,9 @@ export default function SystemAdminLayout({ children }: SystemAdminLayoutProps) 
   const router = useRouter();
   const pathname = usePathname();
   const paymentsSetupEnabled = usePaymentsSetupEnabled();
-  const visibleModules = SYSTEM_ADMIN_MODULES.filter((module) => module !== PAYMENTS_MODULE || paymentsSetupEnabled === true);
+  const visibleModules = SYSTEM_ADMIN_MODULES.filter(
+    (module) => module !== PAYMENTS_MODULE || paymentsSetupEnabled === true
+  );
 
   useEffect(() => {
     if (authState?.state === 'unauthenticated') {

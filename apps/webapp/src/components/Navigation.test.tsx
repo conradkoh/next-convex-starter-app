@@ -43,14 +43,22 @@ vi.mock('@workspace/backend/config/featureFlags', () => ({
 describe('Navigation', () => {
   it.each([null, false])('hides Pricing when availability is %s', (available) => {
     appInfoMock.available = available;
-    vi.mocked(useAuthState).mockReturnValue({ sessionId: 'test-session', state: 'unauthenticated', reason: 'test' });
+    vi.mocked(useAuthState).mockReturnValue({
+      sessionId: 'test-session',
+      state: 'unauthenticated',
+      reason: 'test',
+    });
     render(<Navigation />);
     expect(screen.queryByRole('link', { name: 'Pricing' })).not.toBeInTheDocument();
   });
 
   it('shows Pricing only when payments are available', () => {
     appInfoMock.available = true;
-    vi.mocked(useAuthState).mockReturnValue({ sessionId: 'test-session', state: 'unauthenticated', reason: 'test' });
+    vi.mocked(useAuthState).mockReturnValue({
+      sessionId: 'test-session',
+      state: 'unauthenticated',
+      reason: 'test',
+    });
     render(<Navigation />);
     expect(screen.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '/pricing');
   });
