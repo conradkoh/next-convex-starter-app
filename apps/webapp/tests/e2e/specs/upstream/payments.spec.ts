@@ -26,7 +26,16 @@ adminTest.describe('Payments default-off admin state', { tag: [TAG_UPSTREAM, TAG
       await expect(
         systemAdminPage.getByText('Payments are off in this deployment', { exact: true })
       ).toBeVisible();
-      await expect(systemAdminPage.getByText('Disabled', { exact: true })).toHaveCount(2);
+      const paymentsCard = systemAdminPage
+        .locator('[data-slot="card"]')
+        .filter({
+          has: systemAdminPage.getByText('Payments are off in this deployment', { exact: true }),
+        });
+      await expect(paymentsCard.getByText('Payments', { exact: true })).toBeVisible();
+      await expect(paymentsCard.getByText('Disabled', { exact: true })).toBeVisible();
+
+      const paymentsRow = systemAdminPage.getByText('Payments:', { exact: true }).locator('..');
+      await expect(paymentsRow.getByText('Disabled', { exact: true })).toBeVisible();
       await expect(
         systemAdminPage.getByRole('link', { name: 'Payments', exact: true })
       ).toHaveCount(0);
