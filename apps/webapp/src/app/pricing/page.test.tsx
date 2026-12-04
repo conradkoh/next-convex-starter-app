@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,5 +64,57 @@ describe('PricingPage', () => {
     expect(screen.getAllByText('Sign-in is unavailable')).toHaveLength(3);
     expect(screen.getByRole('alert')).toHaveTextContent('Sign-in is unavailable. You cannot start a subscription right now.');
     expect(screen.queryByRole('link', { name: 'Sign in to subscribe' })).not.toBeInTheDocument();
+  });
+
+  it('shows checkout failures inline and re-enables every plan', async () => {
+    mocks.appLoading = false; mocks.available = true; mocks.auth = { state: 'authenticated', user: { type: 'full' } }; mocks.subscription = null;
+    mocks.checkout.mockRejectedValue(new Error('private backend detail'));
+    render(<PricingPage />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Basic' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Checkout could not start. Please try again.');
+    expect(screen.getByRole('button', { name: 'Subscribe to Basic' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Subscribe to Pro' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Subscribe to Business' })).toBeEnabled();
+  });
+
+  it('offers Manage billing for an existing-subscription conflict', async () => {
+    mocks.appLoading = false; mocks.available = true; mocks.auth = { state: 'authenticated', user: { type: 'full' } }; mocks.subscription = null;
+    mocks.checkout.mockRejectedValue({ data: { code: 'CONFLICT', message: 'Conflict', details: { reason: 'existing_subscription' } } });
+    render(<PricingPage />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Pro' }));
+    const link = await screen.findByRole('link', { name: 'Manage billing' });
+    expect(link).toHaveAttribute('href', '/app/billing');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('starts only one checkout during rapid pointer and keyboard activation', async () => {
+    mocks.appLoading = false; mocks.available = true; mocks.auth = { state: 'authenticated', user: { type: 'full' } }; mocks.subscription = null;
+    let resolveCheckout!: (value: { url: string }) => void;
+    mocks.checkout.mockReturnValue(new Promise((resolve) => { resolveCheckout = resolve; }));
+    render(<PricingPage />);
+    const button = screen.getByRole('button', { name: 'Subscribe to Pro' });
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: 'Enter', code: 'Enter' });
+    expect(mocks.checkout).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Subscribe to Basic' })).toBeDisabled();
+    resolveCheckout({ url: 'https://checkout.example' });
+  });
+
+  it('marks the matching card current and sends every card to billing', () => {
+    mocks.appLoading = false; mocks.available = true; mocks.auth = { state: 'authenticated', user: { type: 'full' } };
+    mocks.subscription = { planKey: 'pro', status: 'active', providerStatus: 'active', currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+    render(<PricingPage />);
+    expect(screen.getByText('Current plan')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage billing' })).toHaveAttribute('href', '/app/billing');
+    expect(screen.getAllByRole('link', { name: 'Manage subscription' })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Manage subscription' }).every((link) => link.getAttribute('href') === '/app/billing')).toBe(true);
+  });
+
+  it('shows the attention notice for a non-active nonterminal subscription', () => {
+    mocks.appLoading = false; mocks.available = true; mocks.auth = { state: 'authenticated', user: { type: 'full' } };
+    mocks.subscription = { planKey: 'basic', status: 'past_due', providerStatus: 'past_due', currentPeriodEnd: Date.UTC(2027, 2, 4), endedAt: null, cancelAtPeriodEnd: false, canStartCheckout: false };
+    render(<PricingPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Your subscription needs attention.');
+    expect(screen.getByRole('link', { name: 'Open billing' })).toHaveAttribute('href', '/app/billing');
   });
 });
