@@ -348,13 +348,13 @@ function providerError(reason: ProviderReason, retryAfter?: number) {
   return appError('INTERNAL_ERROR', PROVIDER_MESSAGES[reason], details);
 }
 
-/** Maps a provider status that has no session-specific meaning to a safe error. */
+/** Maps provider statuses to safe errors; checkout 404 means the configured product ID drifted. */
 // fallow-ignore-next-line complexity
 function genericStatusError(outcome: PostOutcome) {
   if (outcome.kind === 'unreachable') return providerError('provider_unavailable');
   if (outcome.kind !== 'status') return providerError('provider_response');
   const { status, retryAfter } = outcome;
-  if (status === 401 || status === 403 || status === 400 || status === 422) {
+  if (status === 401 || status === 403 || status === 404 || status === 400 || status === 422) {
     return providerError('provider_configuration');
   }
   if (status === 429) return providerError('provider_rate_limited', retryAfterMs(retryAfter));

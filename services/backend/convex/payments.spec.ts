@@ -503,8 +503,12 @@ const CHECKOUT_FAILURES: {
   },
   {
     name: '404',
-    route: () => jsonResponse(404, {}),
-    data: { code: 'INTERNAL_ERROR', details: { reason: 'provider_response' } },
+    route: () =>
+      jsonResponse(404, {
+        detail: 'SENTINEL_provider_body',
+        id: FIXTURE_PRODUCT_IDS.basic,
+      }),
+    data: { code: 'INTERNAL_ERROR', details: { reason: 'provider_configuration' } },
   },
   {
     name: '500',
@@ -643,6 +647,9 @@ describe('createCheckout provider failures', () => {
     expect(failure).toMatchObject({ data });
     expect(JSON.stringify((failure as { data: unknown }).data)).not.toContain(
       'SENTINEL_provider_body'
+    );
+    expect(JSON.stringify((failure as { data: unknown }).data)).not.toContain(
+      FIXTURE_PRODUCT_IDS.basic
     );
     expect(calls).toHaveLength(1);
   });
