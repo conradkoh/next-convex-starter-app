@@ -115,7 +115,7 @@ describe('Stripe subscription webhook', () => {
     });
     const stub = stubStripeApi({
       [`GET ${BASE}/v1/subscriptions/${subId}`]: Response.json(subscription),
-      [`GET ${BASE}/v1/account`]: Response.json(makeStripeAccount()),
+      [`GET ${BASE}/v1/account`]: () => Response.json(makeStripeAccount()),
     });
     try {
       const response = await t.fetch(PATH, {
@@ -505,6 +505,226 @@ describe('Stripe subscription webhook', () => {
       }));
       expect(stored).toEqual({ subscription: null, receipt: null });
     } finally {
+      stub.restore();
+    }
+  });
+
+  test('records no-op cursors and keeps a definitive terminal subscription sticky', async () => {
+    const userId = await configure();
+    const subscriptionId = 'sub_fixture_001';
+    await t.run(async (ctx) => {
+      await ctx.db.insert('payment_subscriptions', {
+        provider: 'stripe',
+        environment: 'sandbox',
+        organizationId: 'acct_TestAccount001',
+        userId,
+        subscriptionId,
+        productId: STRIPE_FIXTURE_PRICE_IDS.basic,
+        planKey: 'basic',
+        customerId: 'cus_fixture_001',
+        providerStatus: 'active',
+        status: 'active',
+        currentPeriodEnd: 1_799_009_000_000,
+        endedAt: null,
+        cancelAtPeriodEnd: false,
+        revoked: false,
+        priority: 3,
+        createdAt: 1_796_417_000_000,
+        updatedAt: FIXTURE_RECEIPT_CLOCK_MS,
+      });
+    });
+    const activeSnapshot = makeStripeSubscription({ metadata: { userId } });
+    const endedSnapshot = makeStripeSubscription({
+      status: 'canceled',
+      ended_at: 1_799_000_000,
+      metadata: { userId },
+    });
+    const snapshots = [activeSnapshot, endedSnapshot, activeSnapshot];
+    let reads = 0;
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/${subscriptionId}`]: () => Response.json(snapshots[reads++]),
+      [`GET ${BASE}/v1/account`]: () => Response.json(makeStripeAccount()),
+    });
+    const clock = Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000);
+    const send = async (id: string, type: string, snapshot: Record<string, unknown>) => {
+      const body = JSON.stringify(makeStripeEvent(type, snapshot, { id }));
+      const signature = await signStripePayload(`whsec_${'A'.repeat(24)}`, body, clock);
+      return t.fetch(PATH, { method: 'POST', headers: { 'stripe-signature': signature }, body });
+    };
+    try {
+      const initial = await t.run((ctx) =>
+        ctx.db
+          .query('payment_subscriptions')
+          .withIndex('by_scope_subscription', (q) =>
+            q
+              .eq('provider', 'stripe')
+              .eq('environment', 'sandbox')
+              .eq('organizationId', 'acct_TestAccount001')
+              .eq('subscriptionId', subscriptionId)
+          )
+          .unique()
+      );
+      if (!initial) throw new Error('Seeded Stripe subscription is missing');
+      const noOp = await send(
+        'evt_noop_001',
+        'customer.subscription.updated',
+        makeStripeSubscription({ id: subscriptionId, metadata: { userId } })
+      );
+      expect(noOp.status).toBe(204);
+      const afterNoOp = await t.run(async (ctx) => ({
+        row: await ctx.db.get('payment_subscriptions', initial._id),
+        receipt: await ctx.db
+          .query('payment_webhookEvents')
+          .withIndex('by_scope_webhook', (q) =>
+            q
+              .eq('provider', 'stripe')
+              .eq('environment', 'sandbox')
+              .eq('organizationId', 'acct_TestAccount001')
+              .eq('webhookId', 'evt_noop_001')
+          )
+          .unique(),
+      }));
+      expect(afterNoOp.row?.updatedAt).toBe(FIXTURE_RECEIPT_CLOCK_MS);
+      expect(afterNoOp.receipt?.cursor?.providerRevisionUs).toBe(1);
+
+      const canceled = await send(
+        'evt_canceled_001',
+        'customer.subscription.updated',
+        makeStripeSubscription({ id: subscriptionId, metadata: { userId } })
+      );
+      expect(canceled.status).toBe(204);
+      const active = await send(
+        'evt_active_after_end_001',
+        'customer.subscription.updated',
+        makeStripeSubscription({ id: subscriptionId, metadata: { userId } })
+      );
+      expect(active.status).toBe(204);
+      const final = await t.run(async (ctx) => ({
+        row: await ctx.db.get('payment_subscriptions', initial._id),
+        stale: await ctx.db
+          .query('payment_webhookEvents')
+          .withIndex('by_scope_webhook', (q) =>
+            q
+              .eq('provider', 'stripe')
+              .eq('environment', 'sandbox')
+              .eq('organizationId', 'acct_TestAccount001')
+              .eq('webhookId', 'evt_active_after_end_001')
+          )
+          .unique(),
+      }));
+      expect(final.row).toMatchObject({
+        providerStatus: 'canceled',
+        status: 'expired',
+        priority: 0,
+        revoked: true,
+        endedAt: 1_799_000_000_000,
+      });
+      expect(final.stale?.outcome).toBe('stale');
+      expect(final.stale?.cursor).toBeUndefined();
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test('fences a slow delivery and reconciles it again from a fresh authoritative read', async () => {
+    const userId = await configure();
+    let resolveFirst!: () => void;
+    let firstStarted!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let readCount = 0;
+    const priced = (id: string, amount: number) =>
+      makeStripeSubscription({
+        id: 'sub_fence_001',
+        metadata: { userId },
+        items: {
+          object: 'list',
+          has_more: false,
+          data: [
+            {
+              quantity: 1,
+              current_period_end: 1_799_009_000,
+              price: {
+                id,
+                currency: 'usd',
+                unit_amount: amount,
+                recurring: { interval: 'month', interval_count: 1 },
+              },
+            },
+          ],
+        },
+      });
+    const business = priced(STRIPE_FIXTURE_PRICE_IDS.business, 5000);
+    const pro = priced(STRIPE_FIXTURE_PRICE_IDS.pro, 2500);
+    const stub = stubStripeApi({
+      [`GET ${BASE}/v1/subscriptions/sub_fence_001`]: async () => {
+        readCount += 1;
+        if (readCount === 1) {
+          firstStarted();
+          await firstGate;
+          return Response.json(pro);
+        }
+        return Response.json(business);
+      },
+      [`GET ${BASE}/v1/account`]: () => Response.json(makeStripeAccount()),
+    });
+    const clock = Math.floor(FIXTURE_RECEIPT_CLOCK_MS / 1000);
+    const delivery = async (eventId: string, priceId: string) => {
+      const object = makeStripeSubscription({
+        id: 'sub_fence_001',
+        metadata: { userId },
+        items: {
+          object: 'list',
+          has_more: false,
+          data: [
+            {
+              quantity: 1,
+              current_period_end: 1_799_009_000,
+              price: {
+                id: priceId,
+                currency: 'usd',
+                unit_amount: priceId === STRIPE_FIXTURE_PRICE_IDS.pro ? 2500 : 5000,
+                recurring: { interval: 'month', interval_count: 1 },
+              },
+            },
+          ],
+        },
+      });
+      const body = JSON.stringify(
+        makeStripeEvent('customer.subscription.updated', object, { id: eventId })
+      );
+      const signature = await signStripePayload(`whsec_${'A'.repeat(24)}`, body, clock);
+      return t.fetch(PATH, { method: 'POST', headers: { 'stripe-signature': signature }, body });
+    };
+    try {
+      const stalePromise = delivery('evt_slow_001', STRIPE_FIXTURE_PRICE_IDS.pro);
+      await started;
+      expect((await delivery('evt_fast_001', STRIPE_FIXTURE_PRICE_IDS.business)).status).toBe(204);
+      resolveFirst();
+      expect((await stalePromise).status).toBe(503);
+      expect((await delivery('evt_slow_001', STRIPE_FIXTURE_PRICE_IDS.pro)).status).toBe(204);
+      const row = await t.run((ctx) =>
+        ctx.db
+          .query('payment_subscriptions')
+          .withIndex('by_scope_subscription', (q) =>
+            q
+              .eq('provider', 'stripe')
+              .eq('environment', 'sandbox')
+              .eq('organizationId', 'acct_TestAccount001')
+              .eq('subscriptionId', 'sub_fence_001')
+          )
+          .unique()
+      );
+      expect(row).toMatchObject({
+        planKey: 'business',
+        productId: STRIPE_FIXTURE_PRICE_IDS.business,
+      });
+    } finally {
+      resolveFirst();
       stub.restore();
     }
   });
