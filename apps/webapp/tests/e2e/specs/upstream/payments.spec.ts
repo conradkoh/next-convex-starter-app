@@ -31,11 +31,9 @@ adminTest.describe('Payments default-off admin state', { tag: [TAG_UPSTREAM, TAG
       await expect(
         systemAdminPage.getByText('Payments are off in this deployment', { exact: true })
       ).toBeVisible();
-      const paymentsCard = systemAdminPage
-        .locator('[data-slot="card"]')
-        .filter({
-          has: systemAdminPage.getByText('Payments are off in this deployment', { exact: true }),
-        });
+      const paymentsCard = systemAdminPage.locator('[data-slot="card"]').filter({
+        has: systemAdminPage.getByText('Payments are off in this deployment', { exact: true }),
+      });
       await expect(paymentsCard.getByText('Payments', { exact: true })).toBeVisible();
       await expect(paymentsCard.getByText('Disabled', { exact: true })).toBeVisible();
 
@@ -94,7 +92,9 @@ adminTest.describe('Payments provider switch', { tag: [TAG_UPSTREAM, TAG_NAV] },
         dialog.getByRole('heading', { name: `Reset ${provider} configuration?` })
       ).toBeVisible();
       await dialog.getByRole('button', { name: `Reset ${provider} configuration` }).click();
-      await expect(section.getByText('Unconfigured', { exact: true })).toBeVisible();
+      await expect(
+        section.getByRole('definition').filter({ hasText: /^Unconfigured$/ })
+      ).toBeVisible();
     };
 
     try {
@@ -120,9 +120,9 @@ adminTest.describe('Payments provider switch', { tag: [TAG_UPSTREAM, TAG_NAV] },
       await expect(stripe.getByText('Configuration saved', { exact: true })).toBeVisible();
 
       await polar.getByRole('switch', { name: 'Polar payments' }).click();
-      await expect(polar.getByText('Enabled', { exact: true })).toBeVisible();
+      await expect(polar.getByRole('definition').filter({ hasText: /^Enabled$/ })).toBeVisible();
       await stripe.getByRole('switch', { name: 'Stripe payments' }).click();
-      await expect(stripe.getByText('Enabled', { exact: true })).toBeVisible();
+      await expect(stripe.getByRole('definition').filter({ hasText: /^Enabled$/ })).toBeVisible();
 
       await page.getByRole('combobox', { name: 'Active provider' }).click();
       await page.getByRole('option', { name: 'Stripe · Enabled' }).click();
@@ -135,7 +135,7 @@ adminTest.describe('Payments provider switch', { tag: [TAG_UPSTREAM, TAG_NAV] },
       await expect(page.getByText('New checkouts now use Stripe.', { exact: true })).toBeVisible();
 
       await page.goto('/app/system-admin');
-      await expect(page.getByText('Stripe · Enabled', { exact: true })).toBeVisible();
+      await expect(page.getByText('Stripe · Enabled', { exact: true }).first()).toBeVisible();
       await page.goto('/pricing');
       await expect(page.getByRole('heading', { name: 'Pricing', exact: true })).toBeVisible();
       await expect(page.getByText(/Polar|Stripe/)).toHaveCount(0);
@@ -156,7 +156,7 @@ adminTest.describe('Payments provider switch', { tag: [TAG_UPSTREAM, TAG_NAV] },
         disableDialog.getByRole('heading', { name: 'Disable Stripe payments?' })
       ).toBeVisible();
       await disableDialog.getByRole('button', { name: 'Disable Stripe' }).click();
-      await expect(stripe.getByText('Disabled', { exact: true })).toBeVisible();
+      await expect(stripe.getByRole('definition').filter({ hasText: /^Disabled$/ })).toBeVisible();
       await page.goto('/pricing');
       await expect(page.getByText('Plans are not available', { exact: true })).toBeVisible();
     } finally {
