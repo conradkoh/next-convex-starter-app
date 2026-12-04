@@ -21,7 +21,7 @@ export interface SubscriptionStatusCardProps {
   onManage: () => void;
 }
 
-export function manageUnavailableReason(providerLabel: string): string {
+function manageUnavailableReason(providerLabel: string): string {
   return `Billing management for this subscription is unavailable because ${providerLabel} is not enabled. Ask a system administrator to enable ${providerLabel}.`;
 }
 

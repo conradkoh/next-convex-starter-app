@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { usePaymentsSetupEnabled } from '@/modules/app/useAppInfo';
+import { usePaymentsDeploymentOpen } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 
 interface SystemAdminModule {
@@ -65,7 +65,7 @@ export default function SystemAdminLayout({ children }: SystemAdminLayoutProps) 
   const authState = useAuthState();
   const router = useRouter();
   const pathname = usePathname();
-  const paymentsSetupEnabled = usePaymentsSetupEnabled();
+  const paymentsSetupEnabled = usePaymentsDeploymentOpen();
   const visibleModules = SYSTEM_ADMIN_MODULES.filter(
     (module) => module !== PAYMENTS_MODULE || paymentsSetupEnabled === true
   );

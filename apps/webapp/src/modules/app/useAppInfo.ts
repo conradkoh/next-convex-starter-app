@@ -58,13 +58,6 @@ export function usePaymentsAvailable(): boolean | null {
   return appInfo.paymentsAvailable === true;
 }
 
-/** Returns whether the deployment allows payment setup. Missing details keep setup locked. */
-export function usePaymentsSetupEnabled(): boolean | null {
-  const { appInfo, isLoading } = useAppInfo();
-  if (isLoading || !appInfo) return null;
-  return appInfo.paymentsDetails ? appInfo.paymentsDetails.killSwitchOn === false : false;
-}
-
 /** True when the kill switch allows any payment surface, including billing. */
 export function usePaymentsDeploymentOpen(): boolean | null {
   const { appInfo, isLoading } = useAppInfo();

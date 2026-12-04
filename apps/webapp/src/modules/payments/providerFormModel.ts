@@ -1,5 +1,4 @@
 import { stripeEnvironmentFromKey } from '@workspace/backend/config/paymentProviders';
-import type { PaymentProvider } from '@workspace/backend/config/paymentProviders';
 
 export type ProviderFieldKey =
   | 'environment'
@@ -13,17 +12,20 @@ export type ProviderFieldKey =
   | 'pro'
   | 'business';
 
-export interface ProviderFormModel {
-  provider: PaymentProvider;
+type PolarFieldKey = Exclude<ProviderFieldKey, 'accountId' | 'secretKey'>;
+type StripeFieldKey = Exclude<ProviderFieldKey, 'environment' | 'organizationId' | 'accessToken'>;
+type ProviderFormModelBase = {
   label: string;
-  fieldOrder: readonly ProviderFieldKey[];
-  fieldIds: Record<ProviderFieldKey, string>;
-  labels: Record<ProviderFieldKey, string>;
+  fieldIds: Partial<Record<ProviderFieldKey, string>>;
+  labels: Partial<Record<ProviderFieldKey, string>>;
   secretFields: readonly ProviderFieldKey[];
   planGroupLabel: string;
   planFieldSuffix: string;
   webhookHelp: string;
-}
+};
+export type ProviderFormModel =
+  | (ProviderFormModelBase & { provider: 'polar'; fieldOrder: readonly PolarFieldKey[] })
+  | (ProviderFormModelBase & { provider: 'stripe'; fieldOrder: readonly StripeFieldKey[] });
 
 export const POLAR_FORM_MODEL: ProviderFormModel = {
   provider: 'polar',
@@ -47,8 +49,6 @@ export const POLAR_FORM_MODEL: ProviderFormModel = {
     basic: 'polar-product-basic',
     pro: 'polar-product-pro',
     business: 'polar-product-business',
-    accountId: 'polar-account-id',
-    secretKey: 'polar-secret-key',
   },
   labels: {
     environment: 'Polar environment',
@@ -59,8 +59,6 @@ export const POLAR_FORM_MODEL: ProviderFormModel = {
     basic: 'Polar Basic product ID',
     pro: 'Polar Pro product ID',
     business: 'Polar Business product ID',
-    accountId: '',
-    secretKey: '',
   },
   secretFields: ['accessToken', 'webhookSecret'],
   planGroupLabel: 'Plan products',
@@ -80,9 +78,6 @@ export const STRIPE_FORM_MODEL: ProviderFormModel = {
     basic: 'stripe-price-basic',
     pro: 'stripe-price-pro',
     business: 'stripe-price-business',
-    environment: 'stripe-mode',
-    organizationId: '',
-    accessToken: '',
   },
   labels: {
     accountId: 'Stripe account ID',
@@ -92,9 +87,6 @@ export const STRIPE_FORM_MODEL: ProviderFormModel = {
     basic: 'Stripe Basic price ID',
     pro: 'Stripe Pro price ID',
     business: 'Stripe Business price ID',
-    environment: '',
-    organizationId: '',
-    accessToken: '',
   },
   secretFields: ['secretKey', 'webhookSecret'],
   planGroupLabel: 'Plan prices',

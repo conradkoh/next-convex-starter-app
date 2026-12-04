@@ -48,7 +48,7 @@ describe('provider form models', () => {
     '%s has distinct labels for its fields',
     (model) => {
       const labels = model.fieldOrder.map((key) => model.labels[key]);
-      expect(labels.every((label) => label.length > 0)).toBe(true);
+      expect(labels.every((label) => typeof label === 'string' && label.length > 0)).toBe(true);
       expect(new Set(labels).size).toBe(labels.length);
     }
   );

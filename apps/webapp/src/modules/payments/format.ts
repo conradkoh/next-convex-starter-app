@@ -11,7 +11,6 @@ export type SubscriptionSummary = Pick<
   | 'cancelAtPeriodEnd'
   | 'canStartCheckout'
 >;
-export type SubscriptionStatus = SubscriptionSummary['status'];
 type ProviderStatus = SubscriptionSummary['providerStatus'];
 export type SubscriptionTone = 'positive' | 'caution' | 'critical' | 'neutral';
 
@@ -23,7 +22,7 @@ export function formatPlanPrice(amountCents: number): string {
   }).format(amountCents / 100);
 }
 
-export function formatBillingDate(ms: number): string {
+function formatBillingDate(ms: number): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
