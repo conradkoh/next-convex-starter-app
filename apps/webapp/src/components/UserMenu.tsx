@@ -33,7 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { usePaymentsAvailable } from '@/modules/app/useAppInfo';
+import { usePaymentsDeploymentOpen } from '@/modules/app/useAppInfo';
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { usePwaInstall } from '@/modules/pwa-install';
 
@@ -43,7 +43,7 @@ import { usePwaInstall } from '@/modules/pwa-install';
  */
 export function UserMenu() {
   const authState = useAuthState();
-  const paymentsAvailable = usePaymentsAvailable();
+  const deploymentOpen = usePaymentsDeploymentOpen();
   const showSystemAdminLink = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
   const showAdminLink = useHasPermission(ADMIN_ACCESS_PERMISSION);
   const router = useRouter();
@@ -98,7 +98,7 @@ export function UserMenu() {
         isLoggingOut,
         showSystemAdminLink,
         showAdminLink,
-        paymentsAvailable === true,
+        deploymentOpen === true,
         isInstalled,
         isReady,
         () => setDialogOpen(true)
@@ -182,7 +182,7 @@ function _renderUserDropdownMenu(
   isLoggingOut: boolean,
   showSystemAdminLink: boolean,
   showAdminLink: boolean,
-  paymentsAvailable: boolean,
+  deploymentOpen: boolean,
   isInstalled: boolean,
   isReady: boolean,
   openInstallDialog: () => void
@@ -206,7 +206,7 @@ function _renderUserDropdownMenu(
           <Link href="/app">
             <DropdownMenuItem className="cursor-pointer">Dashboard</DropdownMenuItem>
           </Link>
-          {paymentsAvailable && (
+          {deploymentOpen && (
             <Link href="/app/billing">
               <DropdownMenuItem className="cursor-pointer">
                 <CreditCard className="h-4 w-4" />
