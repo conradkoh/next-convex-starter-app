@@ -49,7 +49,7 @@ export interface AppInfoProviderProps {
  */
 export function AppInfoProvider({ children }: AppInfoProviderProps) {
   // Fetch app info from backend
-  const appInfoQuery = useQuery(api.appinfo.get);
+  const appInfoQuery = useQuery(api.appinfo.get, {});
 
   /**
    * Memoized context value to prevent unnecessary re-renders.
