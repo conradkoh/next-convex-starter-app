@@ -71,6 +71,30 @@ type Eligible = {
   selection: { activeProvider: PaymentProvider | null; revision: string | null; explicit: boolean };
 };
 
+async function verifiedIssuedCheckout(
+  ctx: MutationCtx,
+  args: {
+    issuedId: Id<'payment_checkoutAttempts'>;
+    checkoutId: string;
+    previousConfigId: Id<'payment_providerConfigs'>;
+    previousConfigRevision: number;
+  }
+): Promise<Doc<'payment_checkoutAttempts'> | null> {
+  const attempt = await ctx.db.get('payment_checkoutAttempts', args.issuedId);
+  if (!attempt || attempt.state.phase !== 'issued' || attempt.state.checkoutId !== args.checkoutId)
+    return null;
+  const oldConfig = await getReadyProviderConfig(ctx, attempt.provider);
+  if (
+    !oldConfig ||
+    oldConfig._id !== args.previousConfigId ||
+    oldConfig.revision !== args.previousConfigRevision ||
+    oldConfig.environment !== attempt.environment ||
+    oldConfig.organizationId !== attempt.organizationId
+  )
+    return null;
+  return attempt;
+}
+
 const expectedValidator = v.object({
   activeProvider: v.union(v.literal('polar'), v.literal('stripe')),
   selectionRevision: v.union(v.string(), v.null()),
@@ -335,22 +359,8 @@ export const replaceExpiredCheckout = internalMutation({
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
     if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
-    const attempt = await ctx.db.get('payment_checkoutAttempts', args.issuedId);
-    if (
-      !attempt ||
-      attempt.state.phase !== 'issued' ||
-      attempt.state.checkoutId !== args.checkoutId
-    )
-      throw changedDuringRequest();
-    const oldConfig = await getReadyProviderConfig(ctx, attempt.provider);
-    if (
-      !oldConfig ||
-      oldConfig._id !== args.previousConfigId ||
-      oldConfig.revision !== args.previousConfigRevision ||
-      oldConfig.environment !== attempt.environment ||
-      oldConfig.organizationId !== attempt.organizationId
-    )
-      throw checkoutInProgress();
+    const attempt = await verifiedIssuedCheckout(ctx, args);
+    if (!attempt) throw checkoutInProgress();
     const claim = await replaceIssued(ctx, args.issuedId, eligible.user._id, {
       scope: scope(eligible.config),
       planKey: eligible.expected.planKey,
@@ -375,19 +385,7 @@ export const verifyResume = internalMutation({
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
     if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
-    const attempt = await ctx.db.get('payment_checkoutAttempts', args.issuedId);
-    const oldConfig = attempt ? await getReadyProviderConfig(ctx, attempt.provider) : null;
-    if (
-      !attempt ||
-      attempt.state.phase !== 'issued' ||
-      attempt.state.checkoutId !== args.checkoutId ||
-      !oldConfig ||
-      oldConfig._id !== args.previousConfigId ||
-      oldConfig.revision !== args.previousConfigRevision ||
-      oldConfig.environment !== attempt.environment ||
-      oldConfig.organizationId !== attempt.organizationId
-    )
-      throw changedDuringRequest();
+    if (!(await verifiedIssuedCheckout(ctx, args))) throw changedDuringRequest();
     return { ok: true as const };
   },
 });

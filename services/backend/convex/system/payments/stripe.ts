@@ -3,6 +3,7 @@ import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import type { PaymentPlanKey } from '../../../config/paymentPlans';
 import { appError } from '../../../modules/errors/appError';
+import { changedProviderScope, invalidProviderTest } from './shared';
 import { paymentAdapter } from '../../../modules/payments/adapter';
 import {
   getWebhookUrl,
@@ -85,13 +86,7 @@ export const updateConfig = mutation({
         throw new Error('normalizeStripeConfig returned no issue for an invalid configuration');
       throw appError('INVALID_INPUT', first.message, { field: first.field });
     }
-    const changedScope =
-      row &&
-      (row.organizationId !== config.organizationId || row.environment !== config.environment)
-        ? row.organizationId !== config.organizationId
-          ? 'accountId'
-          : 'environment'
-        : undefined;
+    const changedScope = changedProviderScope(row, config, 'accountId');
     return saveProviderConfig(ctx, 'stripe', user._id, row, config, changedScope);
   },
 });
@@ -159,11 +154,7 @@ export const testConfig = action({
         : null
     );
     if (!config)
-      return {
-        success: false,
-        message: 'Stripe settings are incomplete or invalid.',
-        details: { issues: issues.map((issue) => `${issue.field}: ${issue.message}`) },
-      };
+      return invalidProviderTest('Stripe', issues);
     return paymentAdapter('stripe').test(config);
   },
 });

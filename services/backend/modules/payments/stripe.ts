@@ -562,6 +562,71 @@ function stripeSafeMillis(value: unknown): number | null {
   return value * 1000;
 }
 
+const STRIPE_SUBSCRIPTION_STATUSES = new Set<StripeRawStatus>([
+  'active',
+  'trialing',
+  'past_due',
+  'unpaid',
+  'paused',
+  'incomplete',
+  'incomplete_expired',
+  'canceled',
+]);
+
+function stripeSubscriptionCustomer(body: Record<string, unknown>): unknown {
+  if (typeof body.customer === 'string') return body.customer;
+  return stripeRecord(body.customer) ? body.customer.id : null;
+}
+
+function stripeSubscriptionItem(body: Record<string, unknown>): Record<string, unknown> | null {
+  if (!stripeRecord(body.items) || !Array.isArray(body.items.data)) return null;
+  if (body.items.data.length !== 1 || body.items.has_more !== false) return null;
+  const item = body.items.data[0];
+  return stripeRecord(item) && item.quantity === 1 ? item : null;
+}
+
+function validStripePrice(
+  price: Record<string, unknown> | null
+): price is Record<string, unknown> & { id: string; unit_amount: number } {
+  return !!price && stripeIdentifier(price.id, 'price_') && price.currency === 'usd' &&
+    (price.unit_amount === 1000 || price.unit_amount === 2500 || price.unit_amount === 5000) &&
+    stripeRecord(price.recurring) && price.recurring.interval === 'month' &&
+    price.recurring.interval_count === 1;
+}
+
+function stripePlanEntry(
+  ids: Record<string, string> | string[],
+  priceId: string
+): [string, string] | undefined {
+  return Array.isArray(ids) ? undefined : Object.entries(ids).find(([, id]) => id === priceId);
+}
+
+function validStripePriceSelection(
+  price: Record<string, unknown>,
+  expected: { priceIds: Record<PaymentPlanKey, string> | string[]; knownPriceFallback?: string }
+): boolean | 'unmapped' {
+  const id = price.id as string;
+  const ids = Array.isArray(expected.priceIds)
+    ? expected.priceIds
+    : Object.values(expected.priceIds);
+  if (!ids.includes(id) && id !== expected.knownPriceFallback) return 'unmapped';
+  const plan = stripePlanEntry(expected.priceIds, id);
+  return !plan || price.unit_amount === PAYMENT_PLANS[plan[0] as PaymentPlanKey].amountCents;
+}
+
+function stripeSubscriptionDates(
+  body: Record<string, unknown>,
+  item: Record<string, unknown>
+): { createdAt: number; currentPeriodEnd: number; endedAt: number | null } | null {
+  const createdAt = stripeSafeMillis(body.created);
+  const currentPeriodEnd = stripeSafeMillis(item.current_period_end);
+  const endedAt = body.ended_at == null ? null : stripeSafeMillis(body.ended_at);
+  if (createdAt === null || currentPeriodEnd === null) return null;
+  if (body.ended_at != null && endedAt === null) return null;
+  if (typeof body.cancel_at_period_end !== 'boolean') return null;
+  return { createdAt, currentPeriodEnd, endedAt };
+}
+
 /** Decode the fixed catalog shape for reconciliation. */
 // fallow-ignore-next-line complexity
 // fallow-ignore-next-line unused-export
@@ -575,86 +640,35 @@ export function decodeStripeSubscription(
     knownPriceFallback?: string;
   }
 ): StripeSnapshot | { kind: 'unmapped' } | null {
-  if (
-    !stripeRecord(body) ||
-    body.object !== 'subscription' ||
-    body.id !== expected.subscriptionId ||
-    body.livemode !== (expected.environment === 'production')
-  )
-    return null;
-  const customer =
-    typeof body.customer === 'string'
-      ? body.customer
-      : stripeRecord(body.customer)
-        ? body.customer.id
-        : null;
+  if (!stripeRecord(body) || !validStripeSubscriptionHeader(body, expected)) return null;
+  const customer = stripeSubscriptionCustomer(body);
   if (customer !== expected.customerId) return null;
-  const items = stripeRecord(body.items) && Array.isArray(body.items.data) ? body.items.data : null;
-  if (
-    !items ||
-    items.length !== 1 ||
-    (body.items && stripeRecord(body.items) && body.items.has_more !== false)
-  )
-    return null;
-  const item = items[0];
-  if (!stripeRecord(item) || item.quantity !== 1) return null;
+  const item = stripeSubscriptionItem(body);
+  if (!item) return null;
   const price = stripeRecord(item.price) ? item.price : null;
-  if (
-    !price ||
-    !stripeIdentifier(price.id, 'price_') ||
-    price.currency !== 'usd' ||
-    (price.unit_amount !== 1000 && price.unit_amount !== 2500 && price.unit_amount !== 5000) ||
-    !stripeRecord(price.recurring) ||
-    price.recurring.interval !== 'month' ||
-    price.recurring.interval_count !== 1
-  )
-    return null;
-  const planEntry = Array.isArray(expected.priceIds)
-    ? undefined
-    : Object.entries(expected.priceIds).find(([, id]) => id === price.id);
-  const ids = Array.isArray(expected.priceIds)
-    ? expected.priceIds
-    : Object.values(expected.priceIds);
-  if (!ids.includes(price.id) && price.id !== expected.knownPriceFallback)
-    return { kind: 'unmapped' };
-  if (planEntry && price.unit_amount !== PAYMENT_PLANS[planEntry[0] as PaymentPlanKey].amountCents)
-    return null;
-  if (
-    typeof body.status !== 'string' ||
-    ![
-      'active',
-      'trialing',
-      'past_due',
-      'unpaid',
-      'paused',
-      'incomplete',
-      'incomplete_expired',
-      'canceled',
-    ].includes(body.status)
-  )
-    return null;
-  const createdAt = stripeSafeMillis(body.created);
-  const currentPeriodEnd = stripeSafeMillis(item.current_period_end);
-  const endedAt =
-    body.ended_at === null || body.ended_at === undefined ? null : stripeSafeMillis(body.ended_at);
-  if (
-    createdAt === null ||
-    currentPeriodEnd === null ||
-    (body.ended_at !== null && body.ended_at !== undefined && endedAt === null) ||
-    typeof body.cancel_at_period_end !== 'boolean'
-  )
-    return null;
+  if (!validStripePrice(price)) return null;
+  const selection = validStripePriceSelection(price, expected);
+  if (selection === 'unmapped') return { kind: 'unmapped' };
+  if (!selection || typeof body.status !== 'string' || !STRIPE_SUBSCRIPTION_STATUSES.has(body.status as StripeRawStatus)) return null;
+  const dates = stripeSubscriptionDates(body, item);
+  if (!dates) return null;
   const metadata = stripeRecord(body.metadata) ? body.metadata : {};
   if (metadata.userId !== undefined && typeof metadata.userId !== 'string') return null;
   return {
-    subscriptionId: body.id,
-    customerId: customer,
+    subscriptionId: body.id as string,
+    customerId: customer as string,
     productId: price.id,
     metadataUserId: typeof metadata.userId === 'string' ? metadata.userId : null,
     rawStatus: body.status as StripeRawStatus,
-    createdAt,
-    currentPeriodEnd,
-    endedAt,
-    cancelAtPeriodEnd: body.cancel_at_period_end,
+    ...dates,
+    cancelAtPeriodEnd: body.cancel_at_period_end as boolean,
   };
+}
+
+function validStripeSubscriptionHeader(
+  body: Record<string, unknown>,
+  expected: { subscriptionId: string; environment: 'sandbox' | 'production' }
+): boolean {
+  return body.object === 'subscription' && body.id === expected.subscriptionId &&
+    body.livemode === (expected.environment === 'production');
 }

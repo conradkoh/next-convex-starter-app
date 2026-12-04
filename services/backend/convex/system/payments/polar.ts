@@ -2,6 +2,7 @@ import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
 import { appError } from '../../../modules/errors/appError';
+import { changedProviderScope, invalidProviderTest } from './shared';
 import { paymentAdapter } from '../../../modules/payments/adapter';
 import {
   getWebhookUrl,
@@ -82,13 +83,7 @@ export const updateConfig = mutation({
       if (!first) throw new Error('normalizeConfig returned no issue for an invalid configuration');
       throw appError('INVALID_INPUT', first.message, { field: first.field });
     }
-    const changedScope =
-      row &&
-      (row.organizationId !== config.organizationId || row.environment !== config.environment)
-        ? row.organizationId !== config.organizationId
-          ? 'organizationId'
-          : 'environment'
-        : undefined;
+    const changedScope = changedProviderScope(row, config, 'organizationId');
     return saveProviderConfig(ctx, 'polar', user._id, row, config, changedScope);
   },
 });
@@ -114,11 +109,7 @@ export const testConfig = action({
     });
     const { config, issues } = normalizeConfig(form, saved);
     if (!config)
-      return {
-        success: false,
-        message: 'Polar settings are incomplete or invalid.',
-        details: { issues: issues.map((issue) => `${issue.field}: ${issue.message}`) },
-      };
+      return invalidProviderTest('Polar', issues);
     return paymentAdapter('polar').test(config);
   },
 });
