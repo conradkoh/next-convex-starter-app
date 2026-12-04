@@ -46,6 +46,11 @@ export const UPSTREAM_FLOWS = {
     description: 'System admin dashboard',
     specFile: 'specs/upstream/admin-dashboard.spec.ts',
   },
+  payments: {
+    path: '/pricing',
+    description: 'Payments default-off public and system-admin states',
+    specFile: 'specs/upstream/payments.spec.ts',
+  },
   adminUsers: {
     path: '/app/admin/users',
     description: 'Business admin user role management',
