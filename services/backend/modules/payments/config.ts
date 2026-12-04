@@ -487,7 +487,6 @@ function unavailable(
  * Computes effective payment availability for this deployment.
  * Returns before any payment table read when the kill switch is on.
  */
-// fallow-ignore-next-line complexity
 export async function getPaymentsAvailability(
   ctx: QueryCtx | MutationCtx
 ): Promise<{ paymentsAvailable: boolean; paymentsDetails: PaymentsDetails }> {
@@ -513,7 +512,6 @@ export type ActivePaymentsConfig = NormalizedConfig &
  * the row is absent or disabled, or the saved values are incomplete. The switch is checked
  * first, so a locked deployment reads no payment table.
  */
-// fallow-ignore-next-line complexity
 export async function requirePaymentsConfig(
   ctx: QueryCtx | MutationCtx
 ): Promise<ActivePaymentsConfig> {

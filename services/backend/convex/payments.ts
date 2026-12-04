@@ -197,7 +197,6 @@ export const getActionContext = internalQuery({
  * Returns true when the second read matches the first. Compares the configuration revision,
  * the user, and the fields that the provider request depends on.
  */
-// fallow-ignore-next-line complexity
 function isSameContext(first: ActionContext, second: ActionContext): boolean {
   if (
     first.configId !== second.configId ||
