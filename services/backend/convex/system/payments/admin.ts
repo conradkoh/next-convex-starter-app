@@ -1,7 +1,6 @@
 import type { Infer } from 'convex/values';
 import type { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { changedProviderScope } from './shared';
 import type { PaymentProvider } from '../../../config/paymentProviders';
 import { appError } from '../../../modules/errors/appError';
 import {
@@ -12,7 +11,7 @@ import {
 } from '../../../modules/payments/adminConfig';
 import type { WriteResult } from '../../../modules/payments/adminConfig';
 import { requireConfigRevision } from '../../../modules/payments/config';
-import type { NormalizedConfig } from '../../../modules/payments/config';
+import type { NormalizedConfig, PaymentEnvironment } from '../../../modules/payments/config';
 import type { Doc, Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 
@@ -24,6 +23,23 @@ export function throwProviderConfigIssue(
   const first = issues[0];
   if (!first) throw new Error(`${normalizer} returned no issue for an invalid configuration`);
   throw appError('INVALID_INPUT', first.message, { field: first.field });
+}
+
+function changedProviderScope(
+  previous: {
+    organizationId: string;
+    environment: PaymentEnvironment;
+  } | null,
+  next: {
+    organizationId: string;
+    environment: PaymentEnvironment;
+  },
+  organizationField: 'organizationId' | 'accountId'
+): 'organizationId' | 'accountId' | 'environment' | undefined {
+  if (!previous) return undefined;
+  if (previous.organizationId !== next.organizationId) return organizationField;
+  if (previous.environment !== next.environment) return 'environment';
+  return undefined;
 }
 
 /** Normalize and save one provider form after checking its revision. */

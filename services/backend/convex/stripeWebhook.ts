@@ -28,6 +28,18 @@ function featureDisabled(error: unknown) {
   );
 }
 
+const OUTCOME_STATUS: Record<
+  'applied' | 'duplicate' | 'stale' | 'unmatched' | 'config_changed' | 'busy',
+  number
+> = {
+  applied: 204,
+  duplicate: 204,
+  stale: 204,
+  unmatched: 202,
+  config_changed: 503,
+  busy: 503,
+};
+
 export const getVerificationConfig = internalQuery({
   args: {},
   handler: async (
@@ -80,20 +92,37 @@ export const prepareEvent = internalQuery({
   > => {
     requirePaymentsSetupEnabled();
     const config = await getReadyProviderConfig(ctx, 'stripe');
-    if (!config || config._id !== args.configId || config.revision !== args.revision)
+    if (!matchesWebhookConfig(config, args.configId, args.revision))
       return { kind: 'config_changed' };
-    const paymentScope = scope(config);
-    if (await findReceipt(ctx, paymentScope, args.webhookId)) return { kind: 'duplicate' };
-    const row = await findSubscription(ctx, paymentScope, args.subscriptionId);
-    const cursor = row ? await findNewestCursor(ctx, row._id) : null;
-    return {
-      kind: 'ready',
-      fence: cursor?._id ?? null,
-      config,
-      knownPriceId: row?.productId ?? null,
-    };
+    return prepareMatchingEvent(ctx, config, args.webhookId, args.subscriptionId);
   },
 });
+
+function matchesWebhookConfig(
+  config: ActivePaymentsConfig | null,
+  configId: Id<'payment_providerConfigs'>,
+  revision: number
+): config is ActivePaymentsConfig {
+  return !!config && config._id === configId && config.revision === revision;
+}
+
+async function prepareMatchingEvent(
+  ctx: Parameters<typeof findReceipt>[0],
+  config: ActivePaymentsConfig,
+  webhookId: string,
+  subscriptionId: string
+) {
+  const paymentScope = scope(config);
+  if (await findReceipt(ctx, paymentScope, webhookId)) return { kind: 'duplicate' as const };
+  const row = await findSubscription(ctx, paymentScope, subscriptionId);
+  const cursor = row ? await findNewestCursor(ctx, row._id) : null;
+  return {
+    kind: 'ready' as const,
+    fence: cursor?._id ?? null,
+    config,
+    knownPriceId: row?.productId ?? null,
+  };
+}
 
 export const applyEvent = internalMutation({
   args: {
@@ -184,16 +213,5 @@ export const receive = httpAction(async (ctx, request): Promise<Response> => {
   } catch {
     return bodyless(503);
   }
-  switch (result.outcome) {
-    case 'applied':
-    case 'duplicate':
-    case 'stale':
-      return bodyless(204);
-    case 'unmatched':
-      return bodyless(202);
-    case 'config_changed':
-    case 'busy':
-      return bodyless(503);
-  }
-  return bodyless(503);
+  return bodyless(OUTCOME_STATUS[result.outcome]);
 });

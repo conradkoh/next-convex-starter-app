@@ -86,6 +86,42 @@ type ResolvedCheckout =
   Exclude<PreparedCheckout, { kind: 'inspect' }> | { kind: 'resume'; url: string };
 type CheckoutArgs = { sessionId: Infer<typeof SessionIdArg.sessionId>; planKey: string };
 
+async function requireBillingUser(
+  ctx: QueryCtx | MutationCtx,
+  args: { sessionId: Infer<typeof SessionIdArg.sessionId> }
+) {
+  const user = await requireAuthUser(ctx, args);
+  if (user.type !== 'full')
+    throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
+      reason: 'anonymous_user',
+    });
+  return user as Doc<'users'> & { type: 'full' };
+}
+
+async function requireEligibleProvider(ctx: QueryCtx | MutationCtx) {
+  const selection = await readProviderSelection(ctx);
+  const provider = selection.activeProvider;
+  const config = provider ? await getReadyProviderConfig(ctx, provider) : null;
+  if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+  return { selection, config };
+}
+
+async function requireNoBlockingSubscription(ctx: QueryCtx | MutationCtx, userId: Id<'users'>) {
+  for (const provider of ['polar', 'stripe'] as const) {
+    const current = await ctx.db
+      .query('payment_subscriptions')
+      .withIndex('by_user_provider_priority', (q) =>
+        q.eq('userId', userId).eq('provider', provider)
+      )
+      .order('desc')
+      .first();
+    if (current && current.priority > 0)
+      throw appError('CONFLICT', 'You already have an active subscription.', {
+        reason: 'existing_subscription',
+      });
+  }
+}
+
 async function claimEligibleAttempt(ctx: MutationCtx, eligible: Eligible) {
   const claim = await claimAttempt(ctx, {
     userId: eligible.user._id,
@@ -95,6 +131,66 @@ async function claimEligibleAttempt(ctx: MutationCtx, eligible: Eligible) {
     now: Date.now(),
   });
   return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
+}
+
+type CheckoutAttempt = NonNullable<Awaited<ReturnType<typeof getAttempt>>>;
+
+function sameAttemptTarget(attempt: CheckoutAttempt, eligible: Eligible): boolean {
+  return (
+    attempt.provider === eligible.config.provider &&
+    attempt.environment === eligible.config.environment &&
+    attempt.organizationId === eligible.config.organizationId &&
+    attempt.planKey === eligible.expected.planKey &&
+    attempt.catalogId === eligible.expected.catalogId
+  );
+}
+
+function requireInspectConfig(
+  config: ActivePaymentsConfig | null,
+  attempt: CheckoutAttempt
+): ActivePaymentsConfig {
+  if (
+    !config ||
+    config.environment !== attempt.environment ||
+    config.organizationId !== attempt.organizationId
+  )
+    throw checkoutInProgress();
+  return config;
+}
+
+async function inspectIssuedAttempt(
+  ctx: MutationCtx,
+  eligible: Eligible,
+  attempt: CheckoutAttempt
+) {
+  if (attempt.state.phase !== 'issued') throw checkoutInProgress();
+  const sameTarget = sameAttemptTarget(attempt, eligible);
+  if (!sameTarget && attempt.state.expiresAt > Date.now()) throw checkoutInProgress();
+  const oldConfig = requireInspectConfig(
+    await getReadyProviderConfig(ctx, attempt.provider),
+    attempt
+  );
+  return {
+    kind: 'inspect' as const,
+    ...eligible,
+    attemptId: attempt._id,
+    checkoutId: attempt.state.checkoutId,
+    expiresAt: attempt.state.expiresAt,
+    catalogId: attempt.catalogId,
+    resumeAllowed: sameTarget && oldConfig._id === eligible.config._id,
+    inspectionConfig: oldConfig,
+  };
+}
+
+async function prepareAttempt(ctx: MutationCtx, eligible: Eligible) {
+  const attempt = await getAttempt(ctx, eligible.user._id);
+  if (!attempt) return claimEligibleAttempt(ctx, eligible);
+  if (attempt.state.phase === 'creating') {
+    if (attempt.state.claimUntil > Date.now()) throw checkoutInProgress();
+    await ctx.db.delete('payment_checkoutAttempts', attempt._id);
+    return claimEligibleAttempt(ctx, eligible);
+  }
+  return inspectIssuedAttempt(ctx, eligible, attempt);
 }
 
 async function assertCheckoutContext(
@@ -225,6 +321,16 @@ const expectedValidator = v.object({
   email: v.string(),
 });
 
+const issuedCheckoutArgs = {
+  ...SessionIdArg,
+  planKey: v.string(),
+  issuedId: v.id('payment_checkoutAttempts'),
+  expected: expectedValidator,
+  previousConfigId: v.id('payment_providerConfigs'),
+  previousConfigRevision: v.number(),
+  checkoutId: v.string(),
+};
+
 function isPlanKey(value: string): value is PaymentPlanKey {
   return Object.prototype.hasOwnProperty.call(PAYMENT_PLANS, value);
 }
@@ -313,15 +419,8 @@ async function assertCheckoutEligible(
   requirePaymentsSetupEnabled();
   if (featureFlags.disableLogin)
     throw appError('FEATURE_DISABLED', 'Login functionality is currently disabled');
-  const user = await requireAuthUser(ctx, args);
-  if (user.type !== 'full')
-    throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
-      reason: 'anonymous_user',
-    });
-  const selection = await readProviderSelection(ctx);
-  const provider = selection.activeProvider;
-  const config = provider ? await getReadyProviderConfig(ctx, provider) : null;
-  if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+  const user = await requireBillingUser(ctx, args);
+  const { selection, config } = await requireEligibleProvider(ctx);
   if (!isPlanKey(args.planKey))
     throw appError('INVALID_INPUT', 'Choose a valid plan.', { field: 'planKey' });
   const email = user.email.trim();
@@ -329,19 +428,7 @@ async function assertCheckoutEligible(
     throw appError('FORBIDDEN', 'Add an email address to your account before subscribing.', {
       reason: 'email_missing',
     });
-  for (const currentProvider of ['polar', 'stripe'] as const) {
-    const current = await ctx.db
-      .query('payment_subscriptions')
-      .withIndex('by_user_provider_priority', (q) =>
-        q.eq('userId', user._id).eq('provider', currentProvider)
-      )
-      .order('desc')
-      .first();
-    if (current && current.priority > 0)
-      throw appError('CONFLICT', 'You already have an active subscription.', {
-        reason: 'existing_subscription',
-      });
-  }
+  await requireNoBlockingSubscription(ctx, user._id);
   const catalogId = config.productIds[args.planKey];
   return {
     user: user as Doc<'users'> & { type: 'full' },
@@ -389,37 +476,7 @@ export const prepareCheckout = internalMutation({
   args: { ...SessionIdArg, planKey: v.string() },
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
-    const attempt = await getAttempt(ctx, eligible.user._id);
-    if (!attempt) return claimEligibleAttempt(ctx, eligible);
-    if (attempt.state.phase === 'creating') {
-      if (attempt.state.claimUntil > Date.now()) throw checkoutInProgress();
-      await ctx.db.delete('payment_checkoutAttempts', attempt._id);
-      return claimEligibleAttempt(ctx, eligible);
-    }
-    const sameTarget =
-      attempt.provider === eligible.config.provider &&
-      attempt.environment === eligible.config.environment &&
-      attempt.organizationId === eligible.config.organizationId &&
-      attempt.planKey === eligible.expected.planKey &&
-      attempt.catalogId === eligible.expected.catalogId;
-    if (!sameTarget && attempt.state.expiresAt > Date.now()) throw checkoutInProgress();
-    const oldConfig = await getReadyProviderConfig(ctx, attempt.provider);
-    if (
-      !oldConfig ||
-      oldConfig.environment !== attempt.environment ||
-      oldConfig.organizationId !== attempt.organizationId
-    )
-      throw checkoutInProgress();
-    return {
-      kind: 'inspect' as const,
-      ...eligible,
-      attemptId: attempt._id,
-      checkoutId: attempt.state.checkoutId,
-      expiresAt: attempt.state.expiresAt,
-      catalogId: attempt.catalogId,
-      resumeAllowed: sameTarget && oldConfig._id === eligible.config._id,
-      inspectionConfig: oldConfig,
-    };
+    return prepareAttempt(ctx, eligible);
   },
 });
 
@@ -449,15 +506,7 @@ export const abandonCheckout = internalMutation({
 
 /** Replaces one verified expired or safely completed attempt with a fresh claim. */
 export const replaceExpiredCheckout = internalMutation({
-  args: {
-    ...SessionIdArg,
-    planKey: v.string(),
-    issuedId: v.id('payment_checkoutAttempts'),
-    expected: expectedValidator,
-    previousConfigId: v.id('payment_providerConfigs'),
-    previousConfigRevision: v.number(),
-    checkoutId: v.string(),
-  },
+  args: issuedCheckoutArgs,
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutContext(ctx, args);
     const attempt = await verifiedIssuedCheckout(ctx, args);
@@ -474,15 +523,7 @@ export const replaceExpiredCheckout = internalMutation({
 
 /** Rechecks the exact issued row and current fingerprint before releasing a resumed URL. */
 export const verifyResume = internalMutation({
-  args: {
-    ...SessionIdArg,
-    planKey: v.string(),
-    issuedId: v.id('payment_checkoutAttempts'),
-    expected: expectedValidator,
-    previousConfigId: v.id('payment_providerConfigs'),
-    previousConfigRevision: v.number(),
-    checkoutId: v.string(),
-  },
+  args: issuedCheckoutArgs,
   handler: async (ctx, args) => {
     await assertCheckoutContext(ctx, args);
     if (!(await verifiedIssuedCheckout(ctx, args))) throw changedDuringRequest();
@@ -495,44 +536,46 @@ export const getPortalContext = internalQuery({
   args: { ...SessionIdArg, subscriptionRef: v.optional(v.id('payment_subscriptions')) },
   handler: async (ctx, args) => {
     requirePaymentsSetupEnabled();
-    const user = await requireAuthUser(ctx, args);
-    if (user.type !== 'full')
-      throw appError('FORBIDDEN', 'Sign in with a full account to manage billing.', {
-        reason: 'anonymous_user',
-      });
-    if (args.subscriptionRef) {
-      const row = await ctx.db.get('payment_subscriptions', args.subscriptionRef);
-      if (!row || row.userId !== user._id)
-        throw appError('NOT_FOUND', 'Billing account was not found.', {
-          reason: 'billing_customer_missing',
-        });
-      const config = await getReadyProviderConfig(ctx, row.provider);
-      if (
-        !config ||
-        config.environment !== row.environment ||
-        config.organizationId !== row.organizationId
-      )
-        throw appError('FEATURE_DISABLED', 'Payments are disabled.');
-      return { config, userId: user._id, subscriptionRef: row._id, customerId: row.customerId };
-    }
-    const selection = await readProviderSelection(ctx);
-    const config = selection.activeProvider
-      ? await getReadyProviderConfig(ctx, selection.activeProvider)
-      : null;
-    if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
-    const current = await findCurrentSubscription(ctx, scope(config), user._id);
-    if (!current)
-      throw appError('NOT_FOUND', 'Billing account was not found.', {
-        reason: 'billing_customer_missing',
-      });
-    return {
-      config,
-      userId: user._id,
-      subscriptionRef: current._id,
-      customerId: current.customerId,
-    };
+    const user = await requireBillingUser(ctx, args);
+    return args.subscriptionRef
+      ? getPortalForSubscription(ctx, user._id, args.subscriptionRef)
+      : getPortalForCurrentSubscription(ctx, user._id);
   },
 });
+
+async function getPortalForSubscription(
+  ctx: QueryCtx,
+  userId: Id<'users'>,
+  subscriptionRef: Id<'payment_subscriptions'>
+) {
+  const row = await ctx.db.get('payment_subscriptions', subscriptionRef);
+  if (!row || row.userId !== userId)
+    throw appError('NOT_FOUND', 'Billing account was not found.', {
+      reason: 'billing_customer_missing',
+    });
+  const config = await getReadyProviderConfig(ctx, row.provider);
+  if (
+    !config ||
+    config.environment !== row.environment ||
+    config.organizationId !== row.organizationId
+  )
+    throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+  return { config, userId, subscriptionRef: row._id, customerId: row.customerId };
+}
+
+async function getPortalForCurrentSubscription(ctx: QueryCtx, userId: Id<'users'>) {
+  const selection = await readProviderSelection(ctx);
+  const config = selection.activeProvider
+    ? await getReadyProviderConfig(ctx, selection.activeProvider)
+    : null;
+  if (!config) throw appError('FEATURE_DISABLED', 'Payments are disabled.');
+  const current = await findCurrentSubscription(ctx, scope(config), userId);
+  if (!current)
+    throw appError('NOT_FOUND', 'Billing account was not found.', {
+      reason: 'billing_customer_missing',
+    });
+  return { config, userId, subscriptionRef: current._id, customerId: current.customerId };
+}
 
 /** Creates or safely resumes one provider checkout. The URL leaves only after final validation. */
 export const createCheckout = action({

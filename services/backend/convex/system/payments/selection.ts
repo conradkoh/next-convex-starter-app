@@ -13,7 +13,7 @@ import {
   readProviderSelection,
   requireConfigRevision,
 } from '../../../modules/payments/config';
-import { mutation, query } from '../../_generated/server';
+import { mutation, query, type MutationCtx } from '../../_generated/server';
 
 type ProviderState = {
   readiness: 'unconfigured' | 'disabled' | 'enabled';
@@ -49,6 +49,73 @@ async function stateFor(
   return { readiness, configRevision: configRevision(row), hasNonterminalSubscriptions };
 }
 
+function requireConfirmedSelection(confirmed: boolean): void {
+  if (!confirmed)
+    throw appError('INVALID_INPUT', 'Confirm the active payment provider change.', {
+      field: 'activeProvider',
+    });
+}
+
+function requireCurrentSelection(
+  expectedProvider: PaymentProvider | null,
+  expectedRevision: string | null,
+  current: Awaited<ReturnType<typeof readProviderSelection>>
+): void {
+  if (expectedProvider !== current.activeProvider || expectedRevision !== current.revision)
+    throw appError('CONFLICT', 'Payment provider selection changed. Reload and try again.');
+}
+
+async function requireSelectableProvider(
+  ctx: Parameters<typeof getProviderConfig>[0],
+  args: {
+    provider: PaymentProvider;
+    expectedRevision: string | null;
+  }
+) {
+  const target = await getProviderConfig(ctx, args.provider);
+  requireConfigRevision(target, args.expectedRevision);
+  if (!target || !target.enabled || !normalizeStoredConfigFor(target)) {
+    throw appError(
+      'INVALID_INPUT',
+      `Save and enable a complete ${args.provider === 'polar' ? 'Polar' : 'Stripe'} configuration before selecting it.`,
+      { field: 'activeProvider' }
+    );
+  }
+}
+
+async function writeActiveProvider(
+  ctx: MutationCtx,
+  provider: PaymentProvider,
+  userId: Awaited<ReturnType<typeof requirePaymentsAdmin>>['_id']
+): Promise<WriteResult> {
+  const selection = await ctx.db
+    .query('payment_providerSelection')
+    .withIndex('by_key', (q) => q.eq('key', 'active'))
+    .unique();
+  const revision = (selection?.revision ?? 0) + 1;
+  if (selection) {
+    await ctx.db.patch('payment_providerSelection', selection._id, {
+      activeProvider: provider,
+      revision,
+      configuredBy: userId,
+      configuredAt: Date.now(),
+    });
+    return {
+      success: true,
+      message: 'Active provider changed.',
+      revision: `${selection._id}:${revision}`,
+    };
+  }
+  const id = await ctx.db.insert('payment_providerSelection', {
+    key: 'active',
+    activeProvider: provider,
+    revision,
+    configuredBy: userId,
+    configuredAt: Date.now(),
+  });
+  return { success: true, message: 'Active provider changed.', revision: `${id}:${revision}` };
+}
+
 export const getSelection = query({
   args: { ...SessionIdArg },
   handler: async (ctx, args): Promise<AdminProviderSelection> => {
@@ -77,57 +144,19 @@ export const setActiveProvider = mutation({
   },
   handler: async (ctx, args): Promise<WriteResult> => {
     const user = await requirePaymentsAdmin(ctx, args);
-    if (!args.confirmed)
-      throw appError('INVALID_INPUT', 'Confirm the active payment provider change.', {
-        field: 'activeProvider',
-      });
+    requireConfirmedSelection(args.confirmed);
     const current = await readProviderSelection(ctx);
-    if (
-      args.expectedActiveProvider !== current.activeProvider ||
-      args.expectedSelectionRevision !== current.revision
-    ) {
-      throw appError('CONFLICT', 'Payment provider selection changed. Reload and try again.');
-    }
-    const target = await getProviderConfig(ctx, args.provider);
-    requireConfigRevision(target, args.expectedTargetRevision);
-    if (!target || !target.enabled || !normalizeStoredConfigFor(target)) {
-      throw appError(
-        'INVALID_INPUT',
-        `Save and enable a complete ${args.provider === 'polar' ? 'Polar' : 'Stripe'} configuration before selecting it.`,
-        { field: 'activeProvider' }
-      );
-    }
+    requireCurrentSelection(args.expectedActiveProvider, args.expectedSelectionRevision, current);
+    await requireSelectableProvider(ctx, {
+      provider: args.provider,
+      expectedRevision: args.expectedTargetRevision,
+    });
     if (current.activeProvider === args.provider)
       return {
         success: true,
         message: 'Active provider is unchanged.',
         revision: current.revision,
       };
-    const selection = await ctx.db
-      .query('payment_providerSelection')
-      .withIndex('by_key', (q) => q.eq('key', 'active'))
-      .unique();
-    if (selection) {
-      const revision = selection.revision + 1;
-      await ctx.db.patch('payment_providerSelection', selection._id, {
-        activeProvider: args.provider,
-        revision,
-        configuredBy: user._id,
-        configuredAt: Date.now(),
-      });
-      return {
-        success: true,
-        message: 'Active provider changed.',
-        revision: `${selection._id}:${revision}`,
-      };
-    }
-    const id = await ctx.db.insert('payment_providerSelection', {
-      key: 'active',
-      activeProvider: args.provider,
-      revision: 1,
-      configuredBy: user._id,
-      configuredAt: Date.now(),
-    });
-    return { success: true, message: 'Active provider changed.', revision: `${id}:1` };
+    return writeActiveProvider(ctx, args.provider, user._id);
   },
 });

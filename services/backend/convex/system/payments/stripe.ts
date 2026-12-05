@@ -1,8 +1,8 @@
 import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import { resetProviderForAdmin, saveProviderSettings, updateProviderEnabled } from './admin';
-import { invalidProviderTest } from './shared';
+import { saveProviderSettings } from './admin';
+import { invalidProviderTest, makeResetConfig, makeToggleEnabled } from './shared';
 import type { PaymentPlanKey } from '../../../config/paymentPlans';
 import { paymentAdapter } from '../../../modules/payments/adapter';
 import { getWebhookUrl, requirePaymentsAdmin } from '../../../modules/payments/adminConfig';
@@ -78,16 +78,9 @@ export const updateConfig = mutation({
     }),
 });
 
-export const toggleEnabled = mutation({
-  args: { ...SessionIdArg, enabled: v.boolean(), expectedRevision: v.union(v.string(), v.null()) },
-  handler: (ctx, args): Promise<WriteResult> =>
-    updateProviderEnabled(ctx, args, 'stripe', (ctx) => getProviderConfig(ctx, 'stripe')),
-});
+export const toggleEnabled = makeToggleEnabled('stripe', (ctx) => getProviderConfig(ctx, 'stripe'));
 
-export const resetConfig = mutation({
-  args: { ...SessionIdArg, expectedRevision: v.union(v.string(), v.null()) },
-  handler: (ctx, args): Promise<WriteResult> => resetProviderForAdmin(ctx, args, 'stripe'),
-});
+export const resetConfig = makeResetConfig('stripe');
 
 export const getTestContext = internalQuery({
   args: { ...SessionIdArg, accountId: v.optional(v.string()) },

@@ -326,38 +326,48 @@ export async function readStripeCheckout(
     `/v1/checkout/sessions/${encodeURIComponent(input.checkoutId)}?expand[]=line_items`,
     config.accessToken
   );
+  if (!isVerifiedCheckout(result, config, input)) return { kind: 'pending' };
+  return inspectStripeCheckout(result.body);
+}
+
+function isVerifiedCheckout(
+  result: SendOutcome,
+  config: ActivePaymentsConfig,
+  input: { checkoutId: string; userId: string; catalogId: string; planKey: PaymentPlanKey }
+): result is Extract<SendOutcome, { kind: 'ok' }> {
+  return (
+    result.kind === 'ok' &&
+    checkoutMatches(result.body, config, input) &&
+    result.body.id === input.checkoutId
+  );
+}
+
+function inspectStripeCheckout(body: Record<string, unknown>): CheckoutInspection {
+  const url = safeStripeUrl(body.url, 'checkout.stripe.com');
+  if (body.status === 'open' && url && !hasRecoveryLink(body)) return { kind: 'open', url };
+  if (body.status === 'expired' && body.subscription == null) return { kind: 'not_payable' };
+  const subscriptionId = checkoutSubscriptionId(body.subscription);
   if (
-    result.kind !== 'ok' ||
-    !checkoutMatches(result.body, config, input) ||
-    result.body.id !== input.checkoutId
-  )
-    return { kind: 'pending' };
-  const url = safeStripeUrl(result.body.url, 'checkout.stripe.com');
-  if (
-    result.body.status === 'open' &&
-    url &&
-    !(
-      (result.body.after_expiration as { recovery?: { enabled?: unknown } } | undefined)?.recovery
-        ?.enabled === true
-    )
-  )
-    return { kind: 'open', url };
-  if (result.body.status === 'expired' && result.body.subscription == null)
-    return { kind: 'not_payable' };
-  const subscription = result.body.subscription;
-  const subscriptionId =
-    typeof subscription === 'string'
-      ? subscription
-      : subscription && typeof subscription === 'object'
-        ? (subscription as { id?: unknown }).id
-        : null;
-  if (
-    result.body.status === 'complete' &&
+    body.status === 'complete' &&
     typeof subscriptionId === 'string' &&
     subscriptionId.startsWith('sub_')
   )
     return { kind: 'completed', subscriptionId };
   return { kind: 'pending' };
+}
+
+function hasRecoveryLink(body: Record<string, unknown>): boolean {
+  return (
+    (body.after_expiration as { recovery?: { enabled?: unknown } } | undefined)?.recovery
+      ?.enabled === true
+  );
+}
+
+function checkoutSubscriptionId(subscription: unknown): unknown {
+  if (typeof subscription === 'string') return subscription;
+  return subscription && typeof subscription === 'object'
+    ? (subscription as { id?: unknown }).id
+    : null;
 }
 
 function isMissingCustomer(result: Extract<SendOutcome, { kind: 'status' }>): boolean {
@@ -471,35 +481,8 @@ export async function testStripeConfig(
   config: Pick<NormalizedConfig, 'environment' | 'organizationId' | 'accessToken' | 'productIds'>
 ): Promise<TestResult> {
   const account = await getStripe('/v1/account', config.accessToken);
-  if (!account.ok) {
-    const field = account.status === 404 ? 'accountId' : 'secretKey';
-    return {
-      success: false,
-      message: 'Stripe settings could not be verified.',
-      details: { issues: [statusIssue(account.status, field)] },
-    };
-  }
-  if (
-    !account.body ||
-    typeof account.body !== 'object' ||
-    (account.body as { object?: unknown }).object !== 'account' ||
-    typeof (account.body as { id?: unknown }).id !== 'string'
-  ) {
-    return {
-      success: false,
-      message: 'Stripe settings could not be verified.',
-      details: { issues: [statusIssue(null, 'secretKey')] },
-    };
-  }
-  if ((account.body as { id: string }).id !== config.organizationId) {
-    return {
-      success: false,
-      message: 'Stripe settings could not be verified.',
-      details: {
-        issues: [issue('accountId', 'Stripe account does not match the configured account ID.')],
-      },
-    };
-  }
+  const accountIssue = validateStripeAccount(account, config.organizationId);
+  if (accountIssue) return failedStripeTest([accountIssue]);
 
   const results = await Promise.all(
     PAYMENT_PLAN_KEYS.map(async (key) => ({
@@ -510,27 +493,9 @@ export async function testStripeConfig(
       ),
     }))
   );
-  const issues: string[] = [];
-  for (const { key, result } of results) {
-    const field = `priceIds.${key}`;
-    if (!result.ok) {
-      issues.push(statusIssue(result.status, field));
-    } else if (
-      !result.body ||
-      typeof result.body !== 'object' ||
-      (result.body as { object?: unknown }).object !== 'price' ||
-      typeof (result.body as { id?: unknown }).id !== 'string'
-    ) {
-      issues.push(statusIssue(null, field));
-    } else if (!validPrice(result.body, config.productIds[key], config.environment, key)) {
-      issues.push(
-        issue(
-          field,
-          `Stripe ${PAYMENT_PLANS[key].name} price does not match the required monthly USD plan.`
-        )
-      );
-    }
-  }
+  const issues = results.flatMap(
+    ({ key, result }) => validateStripePrice(result, config, key) ?? []
+  );
   if (issues.length)
     return {
       success: false,
@@ -542,6 +507,54 @@ export async function testStripeConfig(
     message: 'Stripe settings look correct. Delivery and the customer portal are not tested.',
     details: { issues: [] },
   };
+}
+
+function failedStripeTest(issues: string[]): TestResult {
+  return { success: false, message: 'Stripe settings could not be verified.', details: { issues } };
+}
+
+function validateStripeAccount(
+  account: Awaited<ReturnType<typeof getStripe>>,
+  organizationId: string
+): string | null {
+  if (!account.ok)
+    return statusIssue(account.status, account.status === 404 ? 'accountId' : 'secretKey');
+  const body = account.body;
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    (body as { object?: unknown }).object !== 'account' ||
+    typeof (body as { id?: unknown }).id !== 'string'
+  )
+    return statusIssue(null, 'secretKey');
+  if ((body as { id: string }).id !== organizationId)
+    return issue('accountId', 'Stripe account does not match the configured account ID.');
+  return null;
+}
+
+function validateStripePrice(
+  result: Awaited<ReturnType<typeof getStripe>>,
+  config: Pick<NormalizedConfig, 'environment' | 'organizationId' | 'accessToken' | 'productIds'>,
+  key: PaymentPlanKey
+): string[] | null {
+  const field = `priceIds.${key}`;
+  if (!result.ok) return [statusIssue(result.status, field)];
+  const body = result.body;
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    (body as { object?: unknown }).object !== 'price' ||
+    typeof (body as { id?: unknown }).id !== 'string'
+  )
+    return [statusIssue(null, field)];
+  if (!validPrice(body, config.productIds[key], config.environment, key))
+    return [
+      issue(
+        field,
+        `Stripe ${PAYMENT_PLANS[key].name} price does not match the required monthly USD plan.`
+      ),
+    ];
+  return null;
 }
 
 function stripeRecord(value: unknown): value is Record<string, unknown> {
@@ -666,25 +679,29 @@ function decodeStripeSubscriptionDetails(
   if (!validStripePrice(price)) return null;
   const selection = validStripePriceSelection(price, expected);
   if (selection === 'unmapped') return { kind: 'unmapped' };
-  if (
-    !selection ||
-    typeof body.status !== 'string' ||
-    !STRIPE_SUBSCRIPTION_STATUSES.has(body.status as StripeRawStatus)
-  )
-    return null;
+  if (!selection || !validSubscriptionStatus(body.status)) return null;
   const dates = stripeSubscriptionDates(body, item);
   if (!dates) return null;
-  const metadata = stripeRecord(body.metadata) ? body.metadata : {};
-  if (metadata.userId !== undefined && typeof metadata.userId !== 'string') return null;
+  const metadataUserId = stripeMetadataUserId(body.metadata);
+  if (metadataUserId === undefined) return null;
   return {
     subscriptionId: body.id as string,
     customerId: customer,
     productId: price.id,
-    metadataUserId: typeof metadata.userId === 'string' ? metadata.userId : null,
+    metadataUserId,
     rawStatus: body.status as StripeRawStatus,
     ...dates,
     cancelAtPeriodEnd: body.cancel_at_period_end as boolean,
   };
+}
+
+function stripeMetadataUserId(value: unknown): string | null | undefined {
+  if (!stripeRecord(value) || value.userId === undefined) return null;
+  return typeof value.userId === 'string' ? value.userId : undefined;
+}
+
+function validSubscriptionStatus(value: unknown): value is StripeRawStatus {
+  return typeof value === 'string' && STRIPE_SUBSCRIPTION_STATUSES.has(value as StripeRawStatus);
 }
 
 function validStripeSubscriptionHeader(

@@ -459,23 +459,32 @@ export async function readPolarCheckout(
   const response = await getPolar(config, `/checkouts/${encodeURIComponent(input.checkoutId)}`);
   if (!response.ok || !isRecord(response.body)) return { kind: 'pending' };
   const body = response.body;
-  if (
-    body.id !== input.checkoutId ||
-    body.organization_id !== config.organizationId ||
-    body.product_id !== input.catalogId ||
-    body.external_customer_id !== input.userId
-  )
-    return { kind: 'pending' };
+  if (!polarCheckoutMatches(body, config, input)) return { kind: 'pending' };
+  return inspectPolarCheckout(body);
+}
+
+function polarCheckoutMatches(
+  body: Record<string, unknown>,
+  config: ActivePaymentsConfig,
+  input: { checkoutId: string; userId: string; catalogId: string }
+): boolean {
+  return (
+    body.id === input.checkoutId &&
+    body.organization_id === config.organizationId &&
+    body.product_id === input.catalogId &&
+    body.external_customer_id === input.userId
+  );
+}
+
+function inspectPolarCheckout(body: Record<string, unknown>): CheckoutInspection {
   if (body.status === 'open') {
     const url = hostedUrl(body.url);
     return url ? { kind: 'open', url } : { kind: 'pending' };
   }
-  if ((body.status === 'expired' || body.status === 'failed') && body.subscription_id == null) {
+  if ((body.status === 'expired' || body.status === 'failed') && body.subscription_id == null)
     return { kind: 'not_payable' };
-  }
-  if (body.status === 'succeeded' && typeof body.subscription_id === 'string') {
+  if (body.status === 'succeeded' && typeof body.subscription_id === 'string')
     return { kind: 'completed', subscriptionId: body.subscription_id };
-  }
   return { kind: 'pending' };
 }
 
