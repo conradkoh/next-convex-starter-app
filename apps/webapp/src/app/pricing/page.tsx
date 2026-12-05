@@ -22,6 +22,59 @@ import { PaymentsUnavailableCard } from '@/modules/payments/PaymentsUnavailableC
 import { PlanCard, type PlanAction } from '@/modules/payments/PlanCard';
 import { useBillingSubscriptions } from '@/modules/payments/useCurrentSubscription';
 
+function resolvePlanAction(input: {
+  planKey: PaymentPlanKey;
+  isGuest: boolean;
+  isAnonymous: boolean;
+  isFullUser: boolean;
+  googleAuthAvailable: boolean | null;
+  hasBlockingSubscription: boolean;
+  blockingCards: { planKey: PaymentPlanKey }[];
+  currentPlans: Set<PaymentPlanKey>;
+  pendingPlan: PaymentPlanKey | null;
+  onSubscribe: (planKey: PaymentPlanKey) => void;
+}): PlanAction {
+  const { planKey, isGuest, isAnonymous, isFullUser, googleAuthAvailable } = input;
+  if (featureFlags.disableLogin) return { kind: 'none', label: 'Sign-in is unavailable' };
+  if (isGuest)
+    return {
+      kind: 'link',
+      href: '/login?returnTo=/pricing',
+      label: 'Sign in to subscribe',
+      variant: 'outline',
+    };
+  if (isAnonymous)
+    return {
+      kind: 'link',
+      href: '/app/profile',
+      label: googleAuthAvailable === true ? 'Use a full account' : 'Open profile',
+      variant: 'outline',
+    };
+  if (input.hasBlockingSubscription) return blockingPlanAction(input, planKey);
+  return {
+    kind: 'subscribe',
+    label: 'Subscribe',
+    onClick: () => input.onSubscribe(planKey),
+    pending: input.pendingPlan === planKey,
+    disabled: input.pendingPlan !== null || !isFullUser,
+  };
+}
+
+function blockingPlanAction(
+  input: Pick<Parameters<typeof resolvePlanAction>[0], 'blockingCards' | 'currentPlans'>,
+  planKey: PaymentPlanKey
+): PlanAction {
+  const singleBlocking = input.blockingCards.length === 1;
+  const matches = input.currentPlans.has(planKey);
+  const direct = singleBlocking && matches;
+  return {
+    kind: 'link',
+    href: '/app/billing',
+    label: direct ? 'Manage billing' : 'Manage subscription',
+    variant: direct ? 'default' : 'outline',
+  };
+}
+
 export default function PricingPage() {
   const { isLoading: appInfoLoading } = useAppInfo();
   const paymentsAvailable = usePaymentsAvailable();
@@ -83,40 +136,19 @@ export default function PricingPage() {
     },
     [createCheckout]
   );
-  const resolvePlanAction = (planKey: PaymentPlanKey): PlanAction => {
-    if (featureFlags.disableLogin) return { kind: 'none', label: 'Sign-in is unavailable' };
-    if (isGuest)
-      return {
-        kind: 'link',
-        href: '/login?returnTo=/pricing',
-        label: 'Sign in to subscribe',
-        variant: 'outline',
-      };
-    if (isAnonymous)
-      return {
-        kind: 'link',
-        href: '/app/profile',
-        label: googleAuthAvailable === true ? 'Use a full account' : 'Open profile',
-        variant: 'outline',
-      };
-    if (hasBlockingSubscription) {
-      const singleBlocking = blockingCards.length === 1;
-      const matches = currentPlans.has(planKey);
-      return {
-        kind: 'link',
-        href: '/app/billing',
-        label: singleBlocking && matches ? 'Manage billing' : 'Manage subscription',
-        variant: singleBlocking && matches ? 'default' : 'outline',
-      };
-    }
-    return {
-      kind: 'subscribe',
-      label: 'Subscribe',
-      onClick: () => void handleSubscribe(planKey),
-      pending: pendingPlan === planKey,
-      disabled: pendingPlan !== null || !isFullUser,
-    };
-  };
+  const actionForPlan = (planKey: PaymentPlanKey) =>
+    resolvePlanAction({
+      planKey,
+      isGuest,
+      isAnonymous,
+      isFullUser,
+      googleAuthAvailable,
+      hasBlockingSubscription,
+      blockingCards,
+      currentPlans,
+      pendingPlan,
+      onSubscribe: (key) => void handleSubscribe(key),
+    });
   const closed = deploymentOpen === false;
   const billingAction =
     cards.length > 0 ? { href: '/app/billing', label: 'View billing' } : undefined;
@@ -177,7 +209,7 @@ export default function PricingPage() {
           )}
           <PlanGrid
             currentPlans={currentPlans}
-            resolvePlanAction={resolvePlanAction}
+            resolvePlanAction={actionForPlan}
             checkoutError={checkoutError}
           />
         </>

@@ -65,100 +65,100 @@ export function describeSubscription(
   input: SubscriptionSummary,
   providerLabel: string
 ): SubscriptionPresentation {
-  const date = (label: SubscriptionPresentation['dateLabel'], value: number | null) => ({
-    dateLabel: label,
-    dateValue: value === null ? null : formatBillingDate(value),
-  });
+  if (isPausedProviderStatus(input.providerStatus)) return pausedPresentation(input);
+  if (input.cancelAtPeriodEnd && (input.status === 'active' || input.status === 'trialing'))
+    return cancellationPresentation(input);
+  return subscriptionPresentations(input.status, providerLabel, input);
+}
+
+function datePresentation(
+  label: SubscriptionPresentation['dateLabel'],
+  value: number | null
+): Pick<SubscriptionPresentation, 'dateLabel' | 'dateValue'> {
+  return { dateLabel: label, dateValue: value === null ? null : formatBillingDate(value) };
+}
+
+function cancellationPresentation(input: SubscriptionSummary): SubscriptionPresentation {
+  return {
+    canRestart: input.canStartCheckout,
+    label: 'Cancels at period end',
+    tone: 'caution',
+    ...datePresentation('Access ends', input.currentPeriodEnd),
+    note: 'Your subscription will not renew. You keep access until the date shown.',
+  };
+}
+
+function pausedPresentation(input: SubscriptionSummary): SubscriptionPresentation {
+  const hasScheduledEnd = input.cancelAtPeriodEnd;
+  return {
+    canRestart: input.canStartCheckout,
+    label: 'Paused',
+    tone: 'caution',
+    ...datePresentation(
+      hasScheduledEnd ? 'Access ends' : null,
+      hasScheduledEnd ? input.currentPeriodEnd : null
+    ),
+    note: 'This subscription is paused. Manage it in billing to resume it.',
+  };
+}
+
+function subscriptionPresentations(
+  status: SubscriptionSummary['status'],
+  providerLabel: string,
+  input: SubscriptionSummary
+): SubscriptionPresentation {
   const base = { canRestart: input.canStartCheckout };
-  if (isPausedProviderStatus(input.providerStatus)) {
-    return {
+  const presentations: Record<SubscriptionSummary['status'], SubscriptionPresentation> = {
+    past_due: {
       ...base,
-      label: 'Paused',
+      label: 'Past due',
       tone: 'caution',
-      ...date(
+      ...datePresentation(
         input.cancelAtPeriodEnd ? 'Access ends' : null,
         input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
       ),
-      note: 'This subscription is paused. Manage it in billing to resume it.',
-    };
-  }
-  switch (input.status) {
-    case 'past_due':
-      return {
-        ...base,
-        label: 'Past due',
-        tone: 'caution',
-        ...date(
-          input.cancelAtPeriodEnd ? 'Access ends' : null,
-          input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
-        ),
-        note: `${providerLabel} could not collect the latest payment. Update your payment method in billing to keep access.`,
-      };
-    case 'incomplete':
-      return {
-        ...base,
-        label: 'Incomplete',
-        tone: 'caution',
-        ...date(null, null),
-        note: `${providerLabel} has not finished setting up this subscription. Manage it in billing to finish setup.`,
-      };
-    case 'expired':
-      return {
-        ...base,
-        label: 'Expired',
-        tone: 'critical',
-        ...date(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
-        note: 'This subscription has ended.',
-      };
-    case 'canceled':
-      return {
-        ...base,
-        label: 'Canceled',
-        tone: 'neutral',
-        ...date(
-          input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
-          input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
-        ),
-        note: 'This subscription has ended.',
-      };
-    case 'trialing':
-      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
-      return {
-        ...base,
-        label: 'Trialing',
-        tone: 'positive',
-        ...date('Next renewal', input.currentPeriodEnd),
-        note: 'Trial access is active until the renewal date.',
-      };
-    case 'active':
-      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
-      return {
-        ...base,
-        label: 'Active',
-        tone: 'positive',
-        ...date('Next renewal', input.currentPeriodEnd),
-        note: null,
-      };
-    default:
-      return assertNever(input.status);
-  }
-}
-
-function cancellationPresentation(
-  input: SubscriptionSummary,
-  base: { canRestart: boolean },
-  date: (
-    label: SubscriptionPresentation['dateLabel'],
-    value: number | null
-  ) => Pick<SubscriptionPresentation, 'dateLabel' | 'dateValue'>
-): SubscriptionPresentation {
-  return {
-    ...base,
-    label: 'Cancels at period end',
-    tone: 'caution',
-    ...date('Access ends', input.currentPeriodEnd),
-    note: 'Your subscription will not renew. You keep access until the date shown.',
+      note: `${providerLabel} could not collect the latest payment. Update your payment method in billing to keep access.`,
+    },
+    incomplete: {
+      ...base,
+      label: 'Incomplete',
+      tone: 'caution',
+      ...datePresentation(null, null),
+      note: `${providerLabel} has not finished setting up this subscription. Manage it in billing to finish setup.`,
+    },
+    expired: {
+      ...base,
+      label: 'Expired',
+      tone: 'critical',
+      ...datePresentation(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
+      note: 'This subscription has ended.',
+    },
+    canceled: {
+      ...base,
+      label: 'Canceled',
+      tone: 'neutral',
+      ...datePresentation(
+        input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
+        input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
+      ),
+      note: 'This subscription has ended.',
+    },
+    trialing: {
+      ...base,
+      label: 'Trialing',
+      tone: 'positive',
+      ...datePresentation('Next renewal', input.currentPeriodEnd),
+      note: 'Trial access is active until the renewal date.',
+    },
+    active: {
+      ...base,
+      label: 'Active',
+      tone: 'positive',
+      ...datePresentation('Next renewal', input.currentPeriodEnd),
+      note: null,
+    },
   };
+  return presentations[status];
 }
 
 function isPausedProviderStatus(status: ProviderStatus): boolean {

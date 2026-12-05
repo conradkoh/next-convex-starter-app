@@ -40,7 +40,55 @@ type Props = {
   onReveal: (key: ProviderFieldKey) => void;
 };
 
-export function ProviderField({
+export function ProviderField(props: Props) {
+  return props.fieldKey === 'environment' ? (
+    <EnvironmentProviderField {...props} />
+  ) : (
+    <TextProviderField {...props} />
+  );
+}
+
+function EnvironmentProviderField({
+  fieldKey,
+  id,
+  label,
+  value,
+  error,
+  locked,
+  help,
+  onUpdate,
+}: Props) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Select
+        value={value}
+        onValueChange={(next) => onUpdate(fieldKey, String(next))}
+        disabled={locked}
+      >
+        <SelectTrigger
+          id={id}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : `${id}-help`}
+          className="w-full sm:w-[200px]"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="sandbox">Sandbox</SelectItem>
+          <SelectItem value="production">Production</SelectItem>
+        </SelectContent>
+      </Select>
+      <p id={`${id}-help`} className="text-xs text-muted-foreground">
+        {help}
+        {locked ? ' Disable Polar before changing the environment.' : ''}
+      </p>
+      {error && <FieldError id={id} error={error} />}
+    </div>
+  );
+}
+
+function TextProviderField({
   fieldKey: key,
   id,
   label,
@@ -62,36 +110,6 @@ export function ProviderField({
   onBlur,
   onReveal,
 }: Props) {
-  if (key === 'environment') {
-    return (
-      <div className="space-y-2">
-        <Label htmlFor={id}>{label}</Label>
-        <Select
-          value={value}
-          onValueChange={(next) => onUpdate(key, String(next))}
-          disabled={locked}
-        >
-          <SelectTrigger
-            id={id}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${id}-error` : `${id}-help`}
-            className="w-full sm:w-[200px]"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="sandbox">Sandbox</SelectItem>
-            <SelectItem value="production">Production</SelectItem>
-          </SelectContent>
-        </Select>
-        <p id={`${id}-help`} className="text-xs text-muted-foreground">
-          {help}
-          {locked ? ' Disable Polar before changing the environment.' : ''}
-        </p>
-        {error && <FieldError id={id} error={error} />}
-      </div>
-    );
-  }
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">

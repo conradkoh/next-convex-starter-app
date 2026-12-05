@@ -84,17 +84,7 @@ export function ActiveProviderCard({
     providers[selected].status === 'enabled' &&
     !providerDirty[selected] &&
     !pending;
-  const helper = pending
-    ? 'Saving the active provider…'
-    : !selected
-      ? 'Only an enabled provider can be active.'
-      : selected === activeProvider
-        ? 'This is the current active provider.'
-        : providers[selected].status !== 'enabled'
-          ? `${label(selected)} must be enabled before it can be the active provider.`
-          : providerDirty[selected]
-            ? `Save ${label(selected)} configuration before selecting it.`
-            : `Not saved. The active provider is still ${label(activeProvider)}.`;
+  const helper = selectionHelper({ selected, activeProvider, providers, providerDirty, pending });
   const reloadSelection = () => {
     setSelected(activeProvider);
     setTouched(false);
@@ -158,12 +148,7 @@ export function ActiveProviderCard({
       setPending(false);
     }
   };
-  const body =
-    selected && activeProvider
-      ? `Pricing and new checkouts will use ${label(selected)}. Existing subscriptions are not moved or canceled. ${label(activeProvider)} subscriptions stay with ${label(activeProvider)} and can still be managed from billing while ${label(activeProvider)} stays enabled.`
-      : selected
-        ? `Pricing and new checkouts will use ${label(selected)}. Existing subscriptions are not moved or canceled.`
-        : '';
+  const body = confirmationBody(selected, activeProvider);
   return (
     <Card className="min-h-[320px] max-h-[470px]">
       <CardHeader>
@@ -284,4 +269,34 @@ export function ActiveProviderCard({
       </AlertDialog>
     </Card>
   );
+}
+
+function selectionHelper(input: {
+  selected: PaymentProvider | null;
+  activeProvider: PaymentProvider | null;
+  providers: Record<PaymentProvider, ProviderReadiness>;
+  providerDirty: Record<PaymentProvider, boolean>;
+  pending: boolean;
+}): string {
+  const { selected, activeProvider, providers, providerDirty, pending } = input;
+  if (pending) return 'Saving the active provider…';
+  if (!selected) return 'Only an enabled provider can be active.';
+  if (selected === activeProvider) return 'This is the current active provider.';
+  if (providers[selected].status !== 'enabled')
+    return `${PAYMENT_PROVIDER_LABELS[selected]} must be enabled before it can be the active provider.`;
+  if (providerDirty[selected])
+    return `Save ${PAYMENT_PROVIDER_LABELS[selected]} configuration before selecting it.`;
+  return `Not saved. The active provider is still ${activeProvider ? PAYMENT_PROVIDER_LABELS[activeProvider] : 'None'}.`;
+}
+
+function confirmationBody(
+  selected: PaymentProvider | null,
+  activeProvider: PaymentProvider | null
+): string {
+  if (!selected) return '';
+  const nextLabel = PAYMENT_PROVIDER_LABELS[selected];
+  if (!activeProvider)
+    return `Pricing and new checkouts will use ${nextLabel}. Existing subscriptions are not moved or canceled.`;
+  const currentLabel = PAYMENT_PROVIDER_LABELS[activeProvider];
+  return `Pricing and new checkouts will use ${nextLabel}. Existing subscriptions are not moved or canceled. ${currentLabel} subscriptions stay with ${currentLabel} and can still be managed from billing while ${currentLabel} stays enabled.`;
 }
