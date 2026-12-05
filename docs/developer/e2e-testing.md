@@ -33,12 +33,16 @@ Filter by tag: `--grep @upstream`, `--grep @markdown`, etc.
 
 E2E runs in CI on pull requests to `master`; no local hook runs it — see [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities.
 
+## CI Suite Selection
+
 Repository-aware suite selection keeps CI focused on the owning repository's tests:
 
 - Template repository pull requests → `@upstream` suite
 - Fork or downstream repository pull requests → `@downstream` suite
 
 Pull requests targeting `master` use the `Discover selected E2E suite` shell step in `.github/workflows/e2e.yml` to compare `github.repository` with `conradkoh/next-convex-starter-app`: the template repository runs `@upstream`, while forks and downstream repositories run `@downstream`. Specs use tag constants from `apps/webapp/tests/e2e/support/tags.ts`. CI starts the open-source Convex backend in an ephemeral Docker container, deploys this repository's backend functions to it, and enables E2E seeding there. No hosted Convex URL or repository secret is required.
+
+The default-off run uses `e2e:upstream:default-off` for every `@upstream` spec except `payments-320.spec.ts`. The opt-in run owns the provider-switch case and `payments-320.spec.ts`. The workflow changes `disablePayments` only on the CI runner and restores it after the opt-in run.
 
 If Playwright finds zero matching tests for a selected suite (e.g. a fork with no `@downstream` specs yet), the CI run is an intentional skip rather than a failure — add at least one downstream spec in `specs/downstream/` when a fork's flows need coverage.
 

@@ -29,8 +29,11 @@ Convenience scripts (values match `support/tags.ts`):
 
 ```bash
 cd apps/webapp && pnpm e2e:upstream
+cd apps/webapp && pnpm e2e:upstream:default-off
 cd apps/webapp && pnpm e2e:downstream
 ```
+
+See [CI Suite Selection](../../../../docs/developer/e2e-testing.md#ci-suite-selection) for the default-off selection rule.
 
 ## Prerequisites
 
