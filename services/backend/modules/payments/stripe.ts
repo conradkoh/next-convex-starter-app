@@ -588,10 +588,15 @@ function stripeSubscriptionItem(body: Record<string, unknown>): Record<string, u
 function validStripePrice(
   price: Record<string, unknown> | null
 ): price is Record<string, unknown> & { id: string; unit_amount: number } {
-  return !!price && stripeIdentifier(price.id, 'price_') && price.currency === 'usd' &&
+  return (
+    !!price &&
+    stripeIdentifier(price.id, 'price_') &&
+    price.currency === 'usd' &&
     (price.unit_amount === 1000 || price.unit_amount === 2500 || price.unit_amount === 5000) &&
-    stripeRecord(price.recurring) && price.recurring.interval === 'month' &&
-    price.recurring.interval_count === 1;
+    stripeRecord(price.recurring) &&
+    price.recurring.interval === 'month' &&
+    price.recurring.interval_count === 1
+  );
 }
 
 function stripePlanEntry(
@@ -645,18 +650,35 @@ export function decodeStripeSubscription(
   if (customer !== expected.customerId) return null;
   const item = stripeSubscriptionItem(body);
   if (!item) return null;
+  return decodeStripeSubscriptionDetails(body, expected, customer as string, item);
+}
+
+function decodeStripeSubscriptionDetails(
+  body: Record<string, unknown>,
+  expected: {
+    priceIds: Record<PaymentPlanKey, string> | string[];
+    knownPriceFallback?: string;
+  },
+  customer: string,
+  item: Record<string, unknown>
+): StripeSnapshot | { kind: 'unmapped' } | null {
   const price = stripeRecord(item.price) ? item.price : null;
   if (!validStripePrice(price)) return null;
   const selection = validStripePriceSelection(price, expected);
   if (selection === 'unmapped') return { kind: 'unmapped' };
-  if (!selection || typeof body.status !== 'string' || !STRIPE_SUBSCRIPTION_STATUSES.has(body.status as StripeRawStatus)) return null;
+  if (
+    !selection ||
+    typeof body.status !== 'string' ||
+    !STRIPE_SUBSCRIPTION_STATUSES.has(body.status as StripeRawStatus)
+  )
+    return null;
   const dates = stripeSubscriptionDates(body, item);
   if (!dates) return null;
   const metadata = stripeRecord(body.metadata) ? body.metadata : {};
   if (metadata.userId !== undefined && typeof metadata.userId !== 'string') return null;
   return {
     subscriptionId: body.id as string,
-    customerId: customer as string,
+    customerId: customer,
     productId: price.id,
     metadataUserId: typeof metadata.userId === 'string' ? metadata.userId : null,
     rawStatus: body.status as StripeRawStatus,
@@ -669,6 +691,9 @@ function validStripeSubscriptionHeader(
   body: Record<string, unknown>,
   expected: { subscriptionId: string; environment: 'sandbox' | 'production' }
 ): boolean {
-  return body.object === 'subscription' && body.id === expected.subscriptionId &&
-    body.livemode === (expected.environment === 'production');
+  return (
+    body.object === 'subscription' &&
+    body.id === expected.subscriptionId &&
+    body.livemode === (expected.environment === 'production')
+  );
 }

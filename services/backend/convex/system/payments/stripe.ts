@@ -1,16 +1,14 @@
 import { v } from 'convex/values';
 import { SessionIdArg } from 'convex-helpers/server/sessions';
 
-import type { PaymentPlanKey } from '../../../config/paymentPlans';
-import { appError } from '../../../modules/errors/appError';
+import { throwProviderConfigIssue, writeProviderEnabled, writeProviderReset } from './admin';
 import { changedProviderScope, invalidProviderTest } from './shared';
+import type { PaymentPlanKey } from '../../../config/paymentPlans';
 import { paymentAdapter } from '../../../modules/payments/adapter';
 import {
   getWebhookUrl,
   requirePaymentsAdmin,
-  resetProviderConfig,
   saveProviderConfig,
-  toggleProviderEnabled,
 } from '../../../modules/payments/adminConfig';
 import type { WriteResult } from '../../../modules/payments/adminConfig';
 import type { PaymentEnvironment } from '../../../modules/payments/config';
@@ -80,12 +78,7 @@ export const updateConfig = mutation({
     const row = await getProviderConfig(ctx, 'stripe');
     requireConfigRevision(row, args.expectedRevision);
     const { config, issues } = normalizeStripeConfig(args, row);
-    if (!config) {
-      const first = issues[0];
-      if (!first)
-        throw new Error('normalizeStripeConfig returned no issue for an invalid configuration');
-      throw appError('INVALID_INPUT', first.message, { field: first.field });
-    }
+    if (!config) throwProviderConfigIssue(issues, 'normalizeStripeConfig');
     const changedScope = changedProviderScope(row, config, 'accountId');
     return saveProviderConfig(ctx, 'stripe', user._id, row, config, changedScope);
   },
@@ -96,8 +89,7 @@ export const toggleEnabled = mutation({
   handler: async (ctx, args): Promise<WriteResult> => {
     const user = await requirePaymentsAdmin(ctx, args);
     const row = await getProviderConfig(ctx, 'stripe');
-    requireConfigRevision(row, args.expectedRevision);
-    return toggleProviderEnabled(ctx, 'stripe', row, args.enabled, user._id);
+    return writeProviderEnabled(ctx, 'stripe', row, args, user._id);
   },
 });
 
@@ -105,7 +97,7 @@ export const resetConfig = mutation({
   args: { ...SessionIdArg, expectedRevision: v.union(v.string(), v.null()) },
   handler: async (ctx, args): Promise<WriteResult> => {
     const user = await requirePaymentsAdmin(ctx, args);
-    return resetProviderConfig(ctx, 'stripe', args.expectedRevision, user._id);
+    return writeProviderReset(ctx, 'stripe', args.expectedRevision, user._id);
   },
 });
 
@@ -153,8 +145,7 @@ export const testConfig = action({
           }
         : null
     );
-    if (!config)
-      return invalidProviderTest('Stripe', issues);
+    if (!config) return invalidProviderTest('Stripe', issues);
     return paymentAdapter('stripe').test(config);
   },
 });
