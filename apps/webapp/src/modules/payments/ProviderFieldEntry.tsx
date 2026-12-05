@@ -1,6 +1,6 @@
 'use client';
 
-import { ProviderField } from '@/modules/payments/ProviderField';
+import { EnvironmentProviderField, TextProviderField } from '@/modules/payments/ProviderField';
 import type { ProviderFieldKey, ProviderFormModel } from '@/modules/payments/providerFormModel';
 
 type Props = {
@@ -56,6 +56,49 @@ function fieldHelp(
   return key === 'pro' || key === 'business' ? (help.basic ?? null) : (help[key] ?? null);
 }
 
+const LOCKED_FIELDS = {
+  polar: ['environment', 'organizationId'],
+  stripe: ['accountId'],
+} as const;
+const SECRET_FIELDS = new Set<ProviderFieldKey>(['accessToken', 'secretKey', 'webhookSecret']);
+
+function fieldLocked(provider: 'polar' | 'stripe', key: ProviderFieldKey, enabled: boolean) {
+  return enabled && (LOCKED_FIELDS[provider] as readonly string[]).includes(key);
+}
+
+function modeWarning(
+  key: ProviderFieldKey,
+  enabled: boolean,
+  savedMode: Props['savedMode'],
+  modeText: string
+) {
+  if (key !== 'secretKey' || !enabled || !savedMode || !modeText.includes('Detected mode:'))
+    return false;
+  return (
+    (savedMode === 'sandbox' && modeText.includes('Production')) ||
+    (savedMode === 'production' && modeText.includes('Sandbox'))
+  );
+}
+
+function accountKeyWarning(
+  key: ProviderFieldKey,
+  savedAccount: string | null,
+  value: string,
+  secretKey: string
+) {
+  return (
+    key === 'accountId' &&
+    savedAccount !== null &&
+    value.trim() !== savedAccount &&
+    !secretKey.trim()
+  );
+}
+
+const FIELD_RENDERERS = {
+  environment: EnvironmentProviderField,
+  text: TextProviderField,
+};
+
 export function ProviderFieldEntry(props: Props) {
   const {
     fieldKey,
@@ -79,47 +122,27 @@ export function ProviderFieldEntry(props: Props) {
   } = props;
   const id = fieldValue(model.fieldIds, fieldKey, model.provider);
   const label = fieldValue(model.labels, fieldKey, model.provider);
-  const locked =
-    enabled &&
-    ((model.provider === 'polar' &&
-      (fieldKey === 'environment' || fieldKey === 'organizationId')) ||
-      (model.provider === 'stripe' && fieldKey === 'accountId'));
-  const modeWarning =
-    fieldKey === 'secretKey' &&
-    enabled &&
-    savedMode &&
-    modeText.includes('Detected mode:') &&
-    ((savedMode === 'sandbox' && modeText.includes('Production')) ||
-      (savedMode === 'production' && modeText.includes('Sandbox')));
-  const accountKeyWarning =
-    fieldKey === 'accountId' &&
-    savedAccount !== null &&
-    value.trim() !== savedAccount &&
-    !secretKey.trim();
-  const secret =
-    fieldKey === 'accessToken' || fieldKey === 'secretKey' || fieldKey === 'webhookSecret';
-  return (
-    <ProviderField
-      fieldKey={fieldKey}
-      id={id}
-      label={label}
-      value={value}
-      error={error}
-      locked={locked}
-      help={fieldHelp(fieldKey, model.provider, model.label)}
-      secret={secret}
-      saved={saved}
-      focused={focused}
-      revealed={revealed}
-      modeText={modeText}
-      modeInvalid={modeInvalid}
-      showModeWarning={!!modeWarning}
-      showAccountKeyWarning={!!accountKeyWarning}
-      inputRef={(node) => onInputRef(fieldKey, node)}
-      onUpdate={onUpdate}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onReveal={onReveal}
-    />
-  );
+  const renderer = FIELD_RENDERERS[fieldKey === 'environment' ? 'environment' : 'text'];
+  return renderer({
+    fieldKey,
+    id,
+    label,
+    value,
+    error,
+    locked: fieldLocked(model.provider, fieldKey, enabled),
+    help: fieldHelp(fieldKey, model.provider, model.label),
+    secret: SECRET_FIELDS.has(fieldKey),
+    saved,
+    focused,
+    revealed,
+    modeText,
+    modeInvalid,
+    showModeWarning: modeWarning(fieldKey, enabled, savedMode, modeText),
+    showAccountKeyWarning: accountKeyWarning(fieldKey, savedAccount, value, secretKey),
+    inputRef: (node) => onInputRef(fieldKey, node),
+    onUpdate,
+    onFocus,
+    onBlur,
+    onReveal,
+  });
 }

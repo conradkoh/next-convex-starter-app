@@ -6,7 +6,7 @@ import {
 } from '@workspace/backend/config/paymentProviders';
 import type { PaymentProvider } from '@workspace/backend/config/paymentProviders';
 import { AlertCircle, CheckCircle2, Loader2, Save } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -52,6 +52,178 @@ export interface ActiveProviderCardProps {
   }) => Promise<unknown>;
 }
 
+type SelectionResult = {
+  variant: 'default' | 'destructive';
+  title: string;
+  message: string;
+  conflict?: boolean;
+} | null;
+
+function ActiveProviderResult({
+  result,
+  onReload,
+}: {
+  result: SelectionResult;
+  onReload: () => void;
+}) {
+  if (!result) return null;
+  if (!result.title) return <p className="text-xs text-muted-foreground">{result.message}</p>;
+  return (
+    <Alert variant={result.variant}>
+      {result.variant === 'destructive' ? <AlertCircle /> : <CheckCircle2 />}
+      <AlertTitle>{result.title}</AlertTitle>
+      <AlertDescription>
+        <p>{result.message}</p>
+        {result.conflict && (
+          <Button variant="outline" size="sm" onClick={onReload}>
+            Reload selection
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function ProviderWarning({
+  provider,
+  label,
+}: {
+  provider: PaymentProvider | null;
+  label: (provider: PaymentProvider | null) => string;
+}) {
+  if (!provider) return null;
+  return (
+    <Alert role="alert">
+      <AlertCircle />
+      <AlertDescription>
+        <strong>{label(provider)} is the active provider but is not ready.</strong> New checkouts
+        and pricing are unavailable until {label(provider)} is enabled.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function ProviderSelectionDialog({
+  open,
+  pending,
+  selected,
+  body,
+  saveRef,
+  onOpenChange,
+  onSwitch,
+}: {
+  open: boolean;
+  pending: boolean;
+  selected: PaymentProvider | null;
+  body: string;
+  saveRef: React.RefObject<HTMLButtonElement | null>;
+  onOpenChange: (open: boolean) => void;
+  onSwitch: () => void;
+}) {
+  const target = selected ? PAYMENT_PROVIDER_LABELS[selected] : null;
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent finalFocus={saveRef} className="max-w-xs sm:max-w-lg">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Switch to {target} for new subscriptions?</AlertDialogTitle>
+          <AlertDialogDescription>{body}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending} autoFocus>
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            disabled={pending}
+            onClick={(event) => {
+              event.preventDefault();
+              onSwitch();
+            }}
+          >
+            Switch to {target}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function ProviderSelectionPicker({
+  selected,
+  providers,
+  activeProvider,
+  fieldError,
+  helper,
+  pending,
+  canSave,
+  saveRef,
+  onSelect,
+  onSave,
+}: {
+  selected: PaymentProvider | null;
+  providers: Record<PaymentProvider, ProviderReadiness>;
+  activeProvider: PaymentProvider | null;
+  fieldError: string | null;
+  helper: string;
+  pending: boolean;
+  canSave: boolean;
+  saveRef: React.RefObject<HTMLButtonElement | null>;
+  onSelect: (provider: PaymentProvider) => void;
+  onSave: () => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label id="active-provider-label" htmlFor="active-provider">
+        Active provider
+      </Label>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Select
+          value={selected ?? undefined}
+          onValueChange={(value) => onSelect(value as PaymentProvider)}
+          disabled={pending}
+        >
+          <SelectTrigger
+            id="active-provider"
+            aria-labelledby="active-provider-label"
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby={fieldError ? 'active-provider-error' : 'active-provider-help'}
+            className="w-full sm:w-[280px]"
+          >
+            <SelectValue placeholder="Select a provider" />
+          </SelectTrigger>
+          <SelectContent>
+            {PAYMENT_PROVIDERS.map((provider) => (
+              <SelectItem
+                key={provider}
+                value={provider}
+                disabled={providers[provider].status !== 'enabled' && provider !== activeProvider}
+              >
+                {PAYMENT_PROVIDER_LABELS[provider]} ·{' '}
+                {PAYMENTS_STATUS_LABEL[providers[provider].status]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button ref={saveRef} onClick={onSave} disabled={!canSave} className="w-full sm:w-auto">
+          {pending ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Save className="mr-2 h-4 w-4" />
+          )}
+          {pending ? 'Saving…' : 'Save provider'}
+        </Button>
+      </div>
+      <p id="active-provider-help" className="text-xs text-muted-foreground">
+        {helper}
+      </p>
+      {fieldError && (
+        <p role="alert" id="active-provider-error" className="text-xs text-destructive">
+          {fieldError}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ActiveProviderCard({
   activeProvider,
   selectionRevision,
@@ -59,8 +231,9 @@ export function ActiveProviderCard({
   providerDirty,
   onSaveSelection,
 }: ActiveProviderCardProps) {
-  const [selected, setSelected] = useState<PaymentProvider | null>(activeProvider);
+  const [pickedProvider, setPickedProvider] = useState<PaymentProvider | null>(activeProvider);
   const [touched, setTouched] = useState(false);
+  const selected = touched ? pickedProvider : activeProvider;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -71,13 +244,9 @@ export function ActiveProviderCard({
     conflict?: boolean;
   } | null>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!touched) setSelected(activeProvider);
-  }, [activeProvider, touched]);
   const label = (provider: PaymentProvider | null) =>
     provider ? PAYMENT_PROVIDER_LABELS[provider] : 'None';
   const activeUnready = activeProvider !== null && providers[activeProvider].status !== 'enabled';
-  const targetLabel = selected ? label(selected) : null;
   const canSave =
     selected !== null &&
     selected !== activeProvider &&
@@ -86,7 +255,7 @@ export function ActiveProviderCard({
     !pending;
   const helper = selectionHelper({ selected, activeProvider, providers, providerDirty, pending });
   const reloadSelection = () => {
-    setSelected(activeProvider);
+    setPickedProvider(activeProvider);
     setTouched(false);
     setFieldError(null);
     setResult(null);
@@ -156,117 +325,35 @@ export function ActiveProviderCard({
         <CardDescription>The provider that handles new checkouts and pricing.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {activeUnready && (
-          <Alert role="alert">
-            <AlertCircle />
-            <AlertDescription>
-              <strong>{label(activeProvider)} is the active provider but is not ready.</strong> New
-              checkouts and pricing are unavailable until {label(activeProvider)} is enabled.
-            </AlertDescription>
-          </Alert>
-        )}
-        <div className="space-y-2">
-          <Label id="active-provider-label" htmlFor="active-provider">
-            Active provider
-          </Label>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Select
-              value={selected ?? undefined}
-              onValueChange={(value) => {
-                setSelected(value as PaymentProvider);
-                setTouched(true);
-                setFieldError(null);
-                setResult(null);
-              }}
-              disabled={pending}
-            >
-              <SelectTrigger
-                id="active-provider"
-                aria-labelledby="active-provider-label"
-                aria-invalid={fieldError ? true : undefined}
-                aria-describedby={fieldError ? 'active-provider-error' : 'active-provider-help'}
-                className="w-full sm:w-[280px]"
-              >
-                <SelectValue placeholder="Select a provider" />
-              </SelectTrigger>
-              <SelectContent>
-                {PAYMENT_PROVIDERS.map((provider) => (
-                  <SelectItem
-                    key={provider}
-                    value={provider}
-                    disabled={
-                      providers[provider].status !== 'enabled' && provider !== activeProvider
-                    }
-                  >
-                    {PAYMENT_PROVIDER_LABELS[provider]} ·{' '}
-                    {PAYMENTS_STATUS_LABEL[providers[provider].status]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              ref={saveRef}
-              onClick={() => setConfirmOpen(true)}
-              disabled={!canSave}
-              className="w-full sm:w-auto"
-            >
-              {pending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="mr-2 h-4 w-4" />
-              )}
-              {pending ? 'Saving…' : 'Save provider'}
-            </Button>
-          </div>
-          <p id="active-provider-help" className="text-xs text-muted-foreground">
-            {helper}
-          </p>
-          {fieldError && (
-            <p role="alert" id="active-provider-error" className="text-xs text-destructive">
-              {fieldError}
-            </p>
-          )}
-        </div>
-        {result &&
-          (result.title ? (
-            <Alert variant={result.variant}>
-              {result.variant === 'destructive' ? <AlertCircle /> : <CheckCircle2 />}
-              <AlertTitle>{result.title}</AlertTitle>
-              <AlertDescription>
-                <p>{result.message}</p>
-                {result.conflict && (
-                  <Button variant="outline" size="sm" onClick={reloadSelection}>
-                    Reload selection
-                  </Button>
-                )}
-              </AlertDescription>
-            </Alert>
-          ) : (
-            <p className="text-xs text-muted-foreground">{result.message}</p>
-          ))}
+        {activeUnready && <ProviderWarning provider={activeProvider} label={label} />}
+        <ProviderSelectionPicker
+          selected={selected}
+          providers={providers}
+          activeProvider={activeProvider}
+          fieldError={fieldError}
+          helper={helper}
+          pending={pending}
+          canSave={canSave}
+          saveRef={saveRef}
+          onSelect={(provider) => {
+            setPickedProvider(provider);
+            setTouched(true);
+            setFieldError(null);
+            setResult(null);
+          }}
+          onSave={() => setConfirmOpen(true)}
+        />
+        <ActiveProviderResult result={result} onReload={reloadSelection} />
       </CardContent>
-      <AlertDialog open={confirmOpen} onOpenChange={onOpenChange}>
-        <AlertDialogContent finalFocus={saveRef} className="max-w-xs sm:max-w-lg">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Switch to {targetLabel} for new subscriptions?</AlertDialogTitle>
-            <AlertDialogDescription>{body}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending} autoFocus>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={pending}
-              onClick={(event) => {
-                event.preventDefault();
-                void confirm();
-              }}
-            >
-              Switch to {targetLabel}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ProviderSelectionDialog
+        open={confirmOpen}
+        pending={pending}
+        selected={selected}
+        body={body}
+        saveRef={saveRef}
+        onOpenChange={onOpenChange}
+        onSwitch={() => void confirm()}
+      />
     </Card>
   );
 }

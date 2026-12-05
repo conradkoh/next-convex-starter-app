@@ -162,26 +162,10 @@ function subscriptionPresentations(
 }
 
 function isPausedProviderStatus(status: ProviderStatus): boolean {
-  switch (status) {
-    case 'incomplete':
-    case 'incomplete_expired':
-    case 'trialing':
-    case 'active':
-    case 'past_due':
-    case 'canceled':
-    case 'unpaid':
-    case 'trial_ended':
-      return false;
-    case 'paused':
-      return true;
-    default:
-      return assertNever(status);
-  }
+  return PAUSED_PROVIDER_STATUSES.has(status);
 }
 
-function assertNever(value: never): never {
-  throw new Error(`Unhandled payment status: ${String(value)}`);
-}
+const PAUSED_PROVIDER_STATUSES = new Set<ProviderStatus>(['paused']);
 
 export const PAYMENTS_STATUS_LABEL: Record<PaymentsStatus, string> = {
   enabled: 'Enabled',

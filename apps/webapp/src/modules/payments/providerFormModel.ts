@@ -12,6 +12,37 @@ export type ProviderFieldKey =
   | 'pro'
   | 'business';
 
+export function mapProviderSaveFailure(
+  provider: 'polar' | 'stripe',
+  code: string | null,
+  field: unknown
+): { field: ProviderFieldKey | undefined; conflict: boolean } {
+  const stripeFields: Record<string, ProviderFieldKey> = {
+    accountId: 'accountId',
+    secretKey: 'secretKey',
+    webhookSecret: 'webhookSecret',
+    appOrigin: 'appOrigin',
+    'priceIds.basic': 'basic',
+    'priceIds.pro': 'pro',
+    'priceIds.business': 'business',
+  };
+  const polarFields: Record<string, ProviderFieldKey> = {
+    environment: 'environment',
+    appOrigin: 'appOrigin',
+    organizationId: 'organizationId',
+    accessToken: 'accessToken',
+    webhookSecret: 'webhookSecret',
+    'productIds.basic': 'basic',
+    'productIds.pro': 'pro',
+    'productIds.business': 'business',
+  };
+  const fields = provider === 'stripe' ? stripeFields : polarFields;
+  return {
+    field: typeof field === 'string' ? fields[field] : undefined,
+    conflict: code === 'CONFLICT',
+  };
+}
+
 type PolarFieldKey = Exclude<ProviderFieldKey, 'accountId' | 'secretKey'>;
 type StripeFieldKey = Exclude<ProviderFieldKey, 'environment' | 'organizationId' | 'accessToken'>;
 type ProviderFormModelBase = {

@@ -25,6 +25,52 @@ function manageUnavailableReason(providerLabel: string): string {
   return `Billing management for this subscription is unavailable because ${providerLabel} is not enabled. Ask a system administrator to enable ${providerLabel}.`;
 }
 
+function SubscriptionDate({ presentation }: { presentation: SubscriptionPresentation }) {
+  if (!presentation.dateLabel || !presentation.dateValue) return null;
+  return (
+    <dl className="text-sm">
+      <div className="flex flex-col gap-0.5 border-b-2 border-border/10 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
+        <dt className="font-medium">{presentation.dateLabel}</dt>
+        <dd className="tabular-nums">{presentation.dateValue}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function SubscriptionManage({ props }: { props: SubscriptionStatusCardProps }) {
+  const {
+    providerLabel,
+    manageAvailable,
+    manageDisabled = false,
+    isManaging,
+    manageError,
+    onManage,
+  } = props;
+  return (
+    <div className="space-y-2">
+      <Button
+        className="w-full sm:w-auto"
+        onClick={onManage}
+        disabled={!manageAvailable || manageDisabled || isManaging}
+        aria-label={`Manage ${providerLabel} subscription`}
+      >
+        {isManaging && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        {isManaging ? 'Opening billing…' : 'Manage subscription'}
+      </Button>
+      {!manageAvailable && (
+        <p className="text-xs text-muted-foreground">{manageUnavailableReason(providerLabel)}</p>
+      )}
+      <div className="min-h-10">
+        {manageError && (
+          <p role="alert" className="text-xs text-destructive">
+            {manageError}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function SubscriptionStatusCard({
   provider,
   providerLabel,
@@ -65,38 +111,20 @@ export function SubscriptionStatusCard({
           </span>
         </div>
         <p className="text-2xl font-bold uppercase tracking-tight">{planName}</p>
-        {presentation.dateLabel && presentation.dateValue && (
-          <dl className="text-sm">
-            <div className="flex flex-col gap-0.5 border-b-2 border-border/10 py-2 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
-              <dt className="font-medium">{presentation.dateLabel}</dt>
-              <dd className="tabular-nums">{presentation.dateValue}</dd>
-            </div>
-          </dl>
-        )}
+        <SubscriptionDate presentation={presentation} />
         {presentation.note && <p className="text-xs text-muted-foreground">{presentation.note}</p>}
-        <div className="space-y-2">
-          <Button
-            className="w-full sm:w-auto"
-            onClick={onManage}
-            disabled={!manageAvailable || manageDisabled || isManaging}
-            aria-label={`Manage ${providerLabel} subscription`}
-          >
-            {isManaging && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isManaging ? 'Opening billing…' : 'Manage subscription'}
-          </Button>
-          {!manageAvailable && (
-            <p className="text-xs text-muted-foreground">
-              {manageUnavailableReason(providerLabel)}
-            </p>
-          )}
-          <div className="min-h-10">
-            {manageError && (
-              <p role="alert" className="text-xs text-destructive">
-                {manageError}
-              </p>
-            )}
-          </div>
-        </div>
+        <SubscriptionManage
+          props={
+            {
+              providerLabel,
+              manageAvailable,
+              manageDisabled,
+              isManaging,
+              manageError,
+              onManage,
+            } as SubscriptionStatusCardProps
+          }
+        />
       </CardContent>
     </Card>
   );

@@ -3,18 +3,17 @@
 import type { PaymentPlanKey } from '@workspace/backend/config/paymentPlans';
 import type { api } from '@workspace/backend/convex/_generated/api';
 import type { FunctionReturnType } from 'convex/server';
-import { useEffect, useRef, useState } from 'react';
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
 
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { describeError, toClientError } from '@/lib/errors';
 import { ProviderConfigurationCard } from '@/modules/payments/ProviderConfigurationCard';
 import { ProviderConfirmationDialogs } from '@/modules/payments/ProviderConfirmationDialogs';
 import { ProviderFieldEntry } from '@/modules/payments/ProviderFieldEntry';
-import { stripeModeLine } from '@/modules/payments/providerFormModel';
 import type { ProviderFieldKey, ProviderFormModel } from '@/modules/payments/providerFormModel';
 import { ProviderStatusCard } from '@/modules/payments/ProviderStatusCard';
 import { ProviderStatusRows } from '@/modules/payments/ProviderStatusRows';
+import { useProviderConfigActions } from '@/modules/payments/useProviderConfigActions';
+import { useProviderConfigFormState } from '@/modules/payments/useProviderConfigFormState';
 
 export type ProviderFormValues =
   | {
@@ -40,7 +39,7 @@ export type ProviderAdminConfig =
 type WriteResult = FunctionReturnType<typeof api.system.payments.polar.updateConfig>;
 type TestResult = FunctionReturnType<typeof api.system.payments.polar.testConfig>;
 type Readiness = 'enabled' | 'disabled' | 'unconfigured';
-type Props = {
+export type Props = {
   model: ProviderFormModel;
   config: ProviderAdminConfig | null;
   webhookUrl: string | null;
@@ -55,7 +54,7 @@ type Props = {
 };
 export type ProviderConfigFormProps = Props;
 
-type Draft = {
+export type Draft = {
   environment: 'sandbox' | 'production';
   appOrigin: string;
   organizationId: string;
@@ -66,363 +65,55 @@ type Draft = {
   productIds: Record<PaymentPlanKey, string>;
   priceIds: Record<PaymentPlanKey, string>;
 };
-type FormResult = {
+export type FormResult = {
   variant: 'default' | 'destructive';
   title: string;
   message: string;
   issues?: string[];
   conflict?: boolean;
 } | null;
-const emptyDraft = (): Draft => ({
-  environment: 'sandbox',
-  appOrigin: '',
-  organizationId: '',
-  accountId: '',
-  accessToken: '',
-  secretKey: '',
-  webhookSecret: '',
-  productIds: { basic: '', pro: '', business: '' },
-  priceIds: { basic: '', pro: '', business: '' },
-});
 const planKeys: PaymentPlanKey[] = ['basic', 'pro', 'business'];
 
-async function toggleProvider(input: {
-  enabled: boolean;
-  revision: string | null;
-  onToggle: Props['onToggle'];
-  pendingRef: MutableRefObject<boolean>;
-  setPending: Dispatch<SetStateAction<boolean>>;
-  setError: Dispatch<SetStateAction<string | null>>;
-  setDisableError: Dispatch<SetStateAction<string | null>>;
-  setResult: Dispatch<SetStateAction<FormResult>>;
-}): Promise<boolean> {
-  if (input.pendingRef.current) return false;
-  input.pendingRef.current = true;
-  input.setPending(true);
-  input.setError(null);
-  try {
-    await input.onToggle(input.enabled, input.revision);
-  } catch (error) {
-    if (toClientError(error).code === 'CONFLICT') {
-      input.setResult({
-        variant: 'destructive',
-        title: 'Could not update configuration',
-        message:
-          'This configuration changed in another session. Reload the saved values before saving again.',
-        conflict: true,
-      });
-      if (!input.enabled)
-        input.setDisableError(
-          'This configuration changed in another session. Reload the saved values before trying again.'
-        );
-    } else {
-      input.setError(
-        describeError(error, {
-          fallback: 'Could not update payment availability. Please try again.',
-        }).message
-      );
-    }
-    return false;
-  } finally {
-    input.pendingRef.current = false;
-    input.setPending(false);
-  }
-  return true;
-}
-
-async function resetProvider(input: {
-  revision: string | null;
-  onReset: Props['onReset'];
-  setError: Dispatch<SetStateAction<string | null>>;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  setDraft: Dispatch<SetStateAction<Draft>>;
-  setDirty: Dispatch<SetStateAction<boolean>>;
-  setResult: Dispatch<SetStateAction<FormResult>>;
-}): Promise<void> {
-  input.setError(null);
-  try {
-    await input.onReset(input.revision);
-    input.setOpen(false);
-    input.setDraft(emptyDraft());
-    input.setDirty(false);
-    input.setResult({
-      variant: 'default',
-      title: 'Configuration saved',
-      message: 'Payment configuration removed.',
-    });
-  } catch (error) {
-    if (toClientError(error).code === 'CONFLICT') {
-      const message =
-        'This configuration changed in another session. Reload the saved values before saving again.';
-      input.setError(message);
-      input.setResult({
-        variant: 'destructive',
-        title: 'Could not reset configuration',
-        message,
-        conflict: true,
-      });
-    } else {
-      input.setError(
-        describeError(error, { fallback: 'Could not reset configuration. Please try again.' })
-          .message
-      );
-    }
-  }
-}
-
-async function saveConfiguration(input: {
-  pending: boolean;
-  validate: () => boolean;
-  payload: () => ProviderFormValues;
-  revision: string | null;
-  stripe: boolean;
-  onSave: Props['onSave'];
-  setPending: Dispatch<SetStateAction<boolean>>;
-  setDirty: Dispatch<SetStateAction<boolean>>;
-  setDraft: Dispatch<SetStateAction<Draft>>;
-  setFieldErrors: Dispatch<SetStateAction<Partial<Record<ProviderFieldKey, string>>>>;
-  setResult: Dispatch<SetStateAction<FormResult>>;
-  refs: MutableRefObject<Partial<Record<ProviderFieldKey, HTMLInputElement | null>>>;
-}): Promise<void> {
-  if (input.pending || !input.validate()) return;
-  input.setPending(true);
-  input.setResult(null);
-  try {
-    const saved = await input.onSave(input.payload(), input.revision);
-    input.setDirty(false);
-    input.setDraft((value) => ({ ...value, accessToken: '', secretKey: '', webhookSecret: '' }));
-    input.setResult({
-      variant: 'default',
-      title: 'Configuration saved',
-      message: saved.message || 'Payment configuration saved.',
-    });
-  } catch (error) {
-    const parsed = toClientError(error);
-    const fieldMap: Record<string, ProviderFieldKey> = input.stripe
-      ? {
-          accountId: 'accountId',
-          secretKey: 'secretKey',
-          webhookSecret: 'webhookSecret',
-          appOrigin: 'appOrigin',
-          'priceIds.basic': 'basic',
-          'priceIds.pro': 'pro',
-          'priceIds.business': 'business',
-        }
-      : {
-          environment: 'environment',
-          appOrigin: 'appOrigin',
-          organizationId: 'organizationId',
-          accessToken: 'accessToken',
-          webhookSecret: 'webhookSecret',
-          'productIds.basic': 'basic',
-          'productIds.pro': 'pro',
-          'productIds.business': 'business',
-        };
-    const field =
-      typeof parsed.details.field === 'string' ? fieldMap[parsed.details.field] : undefined;
-    const message = describeError(error, {
-      fallback: 'Could not save the configuration. Please try again.',
-    }).message;
-    if (field) {
-      input.setFieldErrors((current) => ({ ...current, [field]: message }));
-      input.refs.current[field]?.focus();
-    }
-    const conflict = parsed.code === 'CONFLICT';
-    input.setResult({
-      variant: 'destructive',
-      title: 'Could not save configuration',
-      message: conflict
-        ? 'This configuration changed in another session. Reload the saved values before saving again.'
-        : field
-          ? ''
-          : message,
-      conflict,
-    });
-  } finally {
-    input.setPending(false);
-  }
-}
-
-async function testConfiguration(input: {
-  pending: boolean;
-  validate: () => boolean;
-  payload: () => ProviderFormValues;
-  onTest: Props['onTest'];
-  setPending: Dispatch<SetStateAction<boolean>>;
-  setResult: Dispatch<SetStateAction<FormResult>>;
-}): Promise<void> {
-  if (input.pending || !input.validate()) return;
-  input.setPending(true);
-  input.setResult(null);
-  try {
-    const response = await input.onTest(input.payload());
-    input.setResult({
-      variant: response.success ? 'default' : 'destructive',
-      title: response.success ? 'Configuration test passed' : 'Configuration test failed',
-      message: response.message,
-      issues: response.success ? undefined : response.details.issues,
-    });
-  } catch (error) {
-    input.setResult({
-      variant: 'destructive',
-      title: 'Configuration test failed',
-      message: describeError(error, {
-        fallback: 'Could not test the configuration. Please try again.',
-      }).message,
-    });
-  } finally {
-    input.setPending(false);
-  }
-}
-
 export function ProviderConfigForm(props: Props) {
+  const { model, onSave, onTest, onToggle, onReset } = props;
+  const state = useProviderConfigFormState(props);
+  const { saveConfiguration, testConfiguration, toggleProvider, resetProvider } =
+    useProviderConfigActions();
   const {
-    model,
-    config,
-    webhookUrl,
-    isActive,
-    hasNonterminalSubscriptions,
-    onSave,
-    onTest,
-    onToggle,
-    onReset,
-    onDirtyChange,
-  } = props;
-  const stripe = model.provider === 'stripe';
-  const [draft, setDraft] = useState(emptyDraft);
-  const [dirty, setDirty] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProviderFieldKey, string>>>({});
-  const [result, setResult] = useState<FormResult>(null);
-  const [pending, setPending] = useState(false);
-  const [togglePending, setTogglePending] = useState(false);
-  const togglePendingRef = useRef(false);
-  const [toggleError, setToggleError] = useState<string | null>(null);
-  const [disableOpen, setDisableOpen] = useState(false);
-  const [disableError, setDisableError] = useState<string | null>(null);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [focused, setFocused] = useState<Partial<Record<ProviderFieldKey, boolean>>>({});
-  const [revealed, setRevealed] = useState<Partial<Record<ProviderFieldKey, boolean>>>({});
-  const [secretTouched, setSecretTouched] = useState(false);
-  const [saveAttempted, setSaveAttempted] = useState(false);
-  const refs = useRef<Partial<Record<ProviderFieldKey, HTMLInputElement | null>>>({});
-  const onDirtyChangeRef = useRef(onDirtyChange);
-  const switchRef = useRef<HTMLButtonElement>(null);
-  const resetRef = useRef<HTMLButtonElement>(null);
+    stripe,
+    draft,
+    setDraft,
+    setDirty,
+    fieldErrors,
+    setFieldErrors,
+    setResult,
+    pending,
+    setPending,
+    setTogglePending,
+    togglePendingRef,
+    setToggleError,
+    setDisableError,
+    setResetOpen,
+    setResetError,
+    focused,
+    setFocused,
+    revealed,
+    setRevealed,
+    secretTouched,
+    setSecretTouched,
+    saveAttempted,
+    refs,
+    revision,
+    stripeConfig,
+    mode,
+    currentValue,
+    savedSecretFor,
+    update,
+    payload,
+    validate,
+    enabled,
+  } = state;
   const { copiedKey, failedKey, copy } = useCopyToClipboard();
-  const revision = config?.revision ?? null;
-  const fieldLabel = (key: ProviderFieldKey): string => {
-    const label = model.labels[key];
-    if (label === undefined) throw new Error(`Missing ${model.provider} field label: ${key}`);
-    return label;
-  };
-  const fieldId = (key: ProviderFieldKey): string => {
-    const id = model.fieldIds[key];
-    if (id === undefined) throw new Error(`Missing ${model.provider} field ID: ${key}`);
-    return id;
-  };
-  const polarConfig = config?.provider === 'polar' ? config : null;
-  const stripeConfig = config?.provider === 'stripe' ? config : null;
-  const savedWebhook = !!config && config.hasWebhookSecret;
-  const mode = stripeModeLine({
-    typedKey: draft.secretKey,
-    savedMode: stripeConfig?.environment ?? null,
-    touched: secretTouched || saveAttempted,
-  });
-
-  useEffect(() => {
-    if (dirty) return;
-    const next = emptyDraft();
-    if (polarConfig)
-      Object.assign(next, {
-        environment: polarConfig.environment,
-        appOrigin: polarConfig.appOrigin,
-        organizationId: polarConfig.organizationId,
-        productIds: { ...polarConfig.productIds },
-      });
-    if (stripeConfig)
-      Object.assign(next, {
-        appOrigin: stripeConfig.appOrigin,
-        accountId: stripeConfig.accountId,
-        priceIds: { ...stripeConfig.priceIds },
-      });
-    setDraft(next);
-    setFieldErrors({});
-  }, [dirty, polarConfig, stripeConfig]);
-  onDirtyChangeRef.current = onDirtyChange;
-  useEffect(() => onDirtyChangeRef.current(dirty), [dirty]);
-
-  const currentValue = (key: ProviderFieldKey): string => {
-    if (key === 'basic' || key === 'pro' || key === 'business')
-      return stripe ? draft.priceIds[key] : draft.productIds[key];
-    return String(draft[key] ?? '');
-  };
-  const update = (key: ProviderFieldKey, value: string) => {
-    setDraft((current) => {
-      if (key === 'basic' || key === 'pro' || key === 'business')
-        return stripe
-          ? { ...current, priceIds: { ...current.priceIds, [key]: value } }
-          : { ...current, productIds: { ...current.productIds, [key]: value } };
-      return { ...current, [key]: value };
-    });
-    setDirty(true);
-    if (key === 'secretKey') setSecretTouched(false);
-    setFieldErrors((current) => ({ ...current, [key]: undefined }));
-    setResult(null);
-    setToggleError(null);
-  };
-  const payload = (): ProviderFormValues =>
-    stripe
-      ? {
-          provider: 'stripe',
-          appOrigin: draft.appOrigin.trim(),
-          accountId: draft.accountId.trim(),
-          ...(draft.secretKey.trim() ? { secretKey: draft.secretKey.trim() } : {}),
-          ...(draft.webhookSecret.trim() ? { webhookSecret: draft.webhookSecret.trim() } : {}),
-          priceIds: {
-            basic: draft.priceIds.basic.trim(),
-            pro: draft.priceIds.pro.trim(),
-            business: draft.priceIds.business.trim(),
-          },
-        }
-      : {
-          provider: 'polar',
-          environment: draft.environment,
-          appOrigin: draft.appOrigin.trim(),
-          organizationId: draft.organizationId.trim(),
-          ...(draft.accessToken.trim() ? { accessToken: draft.accessToken.trim() } : {}),
-          ...(draft.webhookSecret.trim() ? { webhookSecret: draft.webhookSecret.trim() } : {}),
-          productIds: {
-            basic: draft.productIds.basic.trim(),
-            pro: draft.productIds.pro.trim(),
-            business: draft.productIds.business.trim(),
-          },
-        };
-  const savedSecretFor = (key: ProviderFieldKey) =>
-    key === 'accessToken'
-      ? !!polarConfig?.hasAccessToken
-      : key === 'secretKey'
-        ? !!stripeConfig?.hasSecretKey
-        : key === 'webhookSecret'
-          ? savedWebhook
-          : false;
-  const validate = () => {
-    setSaveAttempted(true);
-    const errors: Partial<Record<ProviderFieldKey, string>> = {};
-    for (const key of model.fieldOrder) {
-      if (key === 'secretKey' && stripe && mode.invalid) errors[key] = mode.text;
-      else if (!currentValue(key).trim() && !savedSecretFor(key))
-        errors[key] = `${fieldLabel(key)} is required`;
-    }
-    setFieldErrors(errors);
-    const first = model.fieldOrder.find((key) => errors[key]);
-    if (first) {
-      if (first === 'environment') document.getElementById(fieldId(first))?.focus();
-      else refs.current[first]?.focus();
-      return false;
-    }
-    return true;
-  };
   const save = () =>
     saveConfiguration({
       pending,
@@ -440,9 +131,9 @@ export function ProviderConfigForm(props: Props) {
     });
   const test = () =>
     testConfiguration({ pending, validate, payload, onTest, setPending, setResult });
-  const toggle = (enabled: boolean) =>
+  const toggle = (next: boolean) =>
     toggleProvider({
-      enabled,
+      enabled: next,
       revision,
       onToggle,
       pendingRef: togglePendingRef,
@@ -461,21 +152,6 @@ export function ProviderConfigForm(props: Props) {
       setDirty,
       setResult,
     });
-  const complete = stripe
-    ? !!stripeConfig?.hasSecretKey && !!stripeConfig?.hasWebhookSecret
-    : !!polarConfig?.hasAccessToken && !!polarConfig?.hasWebhookSecret;
-  const enabled = config?.enabled ?? false;
-  const switchHelper = !complete
-    ? 'Save a complete configuration before enabling payments.'
-    : dirty
-      ? 'Save your changes before enabling or disabling payments.'
-      : enabled && isActive
-        ? `New checkouts and billing management use ${model.label}.`
-        : enabled
-          ? `${model.label} is not the active provider. Webhooks and billing management still work for ${model.label} subscribers.`
-          : isActive
-            ? `${model.label} is the active provider but is disabled, so pricing and new checkouts are unavailable.`
-            : `${model.label} is off. Webhooks and billing management are paused for its subscribers.`;
   const renderField = (key: ProviderFieldKey) => (
     <ProviderFieldEntry
       key={key}
@@ -496,18 +172,87 @@ export function ProviderConfigForm(props: Props) {
       onInputRef={(field, node) => {
         refs.current[field] = node;
       }}
-      onFocus={(field) => setFocused((state) => ({ ...state, [field]: true }))}
+      onFocus={(field) => setFocused((value) => ({ ...value, [field]: true }))}
       onBlur={(field) => {
-        setFocused((state) => ({ ...state, [field]: false }));
+        setFocused((value) => ({ ...value, [field]: false }));
         if (field === 'secretKey') setSecretTouched(true);
       }}
-      onReveal={(field) => setRevealed((state) => ({ ...state, [field]: !state[field] }))}
+      onReveal={(field) => setRevealed((value) => ({ ...value, [field]: !value[field] }))}
     />
   );
-  const planFields = planKeys.map((key) => renderField(key));
-  const resetBody = `${hasNonterminalSubscriptions ? `${model.label} has active subscribers. Their subscription updates and billing portal stop until you configure and enable ${model.label} again. ` : ''}${isActive ? `${model.label} is the active provider, so pricing and new checkouts become unavailable. ` : ''}This removes the saved ${model.label} values and turns off new ${model.label} checkouts, webhooks, and billing management. It does not cancel subscriptions or customers in ${model.label}, and it does not delete recorded subscription state.`;
-  const disableBody = `${hasNonterminalSubscriptions ? `${model.label} has active subscribers. Their subscription updates and billing portal stop until you enable ${model.label} again. ` : ''}${model.label} stops processing new checkouts and stops accepting ${model.label} webhooks and billing portal requests. Existing ${model.label} subscriptions are not canceled. You cannot manage them from this app until you enable ${model.label} again.${isActive ? ` ${model.label} is the active provider, so pricing and new checkouts become unavailable.` : ''}`;
-  const handleToggle = (checked: boolean) => (checked ? void toggle(true) : setDisableOpen(true));
+  const planFields = (['basic', 'pro', 'business'] as const).map(renderField);
+  return (
+    <ProviderConfigFormPanels
+      props={props}
+      state={state}
+      renderField={renderField}
+      planFields={planFields}
+      copiedKey={copiedKey}
+      failedKey={failedKey}
+      onSave={() => void save()}
+      onTest={() => void test()}
+      onToggle={toggle}
+      onReset={() => void reset()}
+      onCopy={(value) => void copy(value, value)}
+    />
+  );
+}
+
+type ProviderConfigFormPanelsProps = {
+  props: Props;
+  state: ReturnType<typeof useProviderConfigFormState>;
+  renderField: (key: ProviderFieldKey) => ReactNode;
+  planFields: ReactNode[];
+  copiedKey: string | null;
+  failedKey: string | null;
+  onSave: () => void;
+  onTest: () => void;
+  onToggle: (enabled: boolean) => Promise<boolean>;
+  onReset: () => void;
+  onCopy: (value: string) => void;
+};
+
+function ProviderConfigFormPanels({
+  props,
+  state,
+  renderField,
+  planFields,
+  copiedKey,
+  failedKey,
+  onSave,
+  onTest,
+  onToggle,
+  onReset,
+  onCopy,
+}: ProviderConfigFormPanelsProps) {
+  const { model, config, webhookUrl } = props;
+  const {
+    stripe,
+    dirty,
+    setFieldErrors,
+    setResult,
+    result,
+    pending,
+    setDirty,
+    togglePending,
+    toggleError,
+    disableOpen,
+    setDisableOpen,
+    disableError,
+    setDisableError,
+    resetOpen,
+    setResetOpen,
+    resetError,
+    setResetError,
+    switchRef,
+    resetRef,
+    complete,
+    enabled,
+    switchHelper,
+  } = state;
+  const resetBody = `${props.hasNonterminalSubscriptions ? `${model.label} has active subscribers. Their subscription updates and billing portal stop until you configure and enable ${model.label} again. ` : ''}${props.isActive ? `${model.label} is the active provider, so pricing and new checkouts become unavailable. ` : ''}This removes the saved ${model.label} values and turns off new ${model.label} checkouts, webhooks, and billing management. It does not cancel subscriptions or customers in ${model.label}, and it does not delete recorded subscription state.`;
+  const disableBody = `${props.hasNonterminalSubscriptions ? `${model.label} has active subscribers. Their subscription updates and billing portal stop until you enable ${model.label} again. ` : ''}${model.label} stops processing new checkouts and stops accepting ${model.label} webhooks and billing portal requests. Existing ${model.label} subscriptions are not canceled. You cannot manage them from this app until you enable ${model.label} again.${props.isActive ? ` ${model.label} is the active provider, so pricing and new checkouts become unavailable.` : ''}`;
+  const handleToggle = (checked: boolean) => (checked ? void onToggle(true) : setDisableOpen(true));
 
   return (
     <div className="space-y-3">
@@ -539,21 +284,15 @@ export function ProviderConfigForm(props: Props) {
           .map(renderField)}
         planFields={planFields}
         resetRef={resetRef}
-        onSave={() => {
-          void save();
-        }}
-        onTest={() => {
-          void test();
-        }}
+        onSave={onSave}
+        onTest={onTest}
         onResetClick={() => setResetOpen(true)}
         onReload={() => {
           setDirty(false);
           setFieldErrors({});
           setResult(null);
         }}
-        onCopy={(value) => {
-          void copy(value, value);
-        }}
+        onCopy={onCopy}
       />
       <ProviderConfirmationDialogs
         label={model.label}
@@ -582,12 +321,12 @@ export function ProviderConfigForm(props: Props) {
           }
         }}
         onDisable={() => {
-          void toggle(false).then((success) => {
+          void onToggle(false).then((success) => {
             if (success) setDisableOpen(false);
           });
         }}
         onReset={() => {
-          void reset();
+          onReset();
         }}
       />
     </div>

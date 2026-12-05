@@ -21,15 +21,31 @@ export type BillingState =
 
 const EMPTY_BILLING: BillingSubscriptions = { cards: [], hasBlockingSubscription: false };
 
+function queryBillingState(
+  deploymentOpen: boolean | null,
+  authState: ReturnType<typeof useAuthState>
+): 'loading' | 'unavailable' | 'skip' | 'query' {
+  if (deploymentOpen === false) return 'unavailable';
+  if (deploymentOpen === null || authState === undefined) return 'loading';
+  if (authState?.state === 'authenticated' && authState.user.type === 'full') return 'query';
+  return 'skip';
+}
+
+function resolveBillingResult(result: unknown): BillingState {
+  if (result instanceof Error) {
+    if (toClientError(result).code === 'FEATURE_DISABLED') return { status: 'unavailable' };
+    throw result;
+  }
+  if (result === undefined) return { status: 'loading' };
+  return { status: 'ready', billing: (result as BillingSubscriptions | null) ?? EMPTY_BILLING };
+}
+
 export function useBillingSubscriptions(): BillingState {
   const deploymentOpen = usePaymentsDeploymentOpen();
   const authState = useAuthState();
   const [sessionId] = useSessionId();
-  const shouldQuery =
-    deploymentOpen === true &&
-    authState?.state === 'authenticated' &&
-    authState.user.type === 'full' &&
-    sessionId !== undefined;
+  const queryState = queryBillingState(deploymentOpen, authState);
+  const shouldQuery = queryState === 'query' && sessionId !== undefined;
   const queries = useMemo(
     () =>
       shouldQuery
@@ -38,14 +54,8 @@ export function useBillingSubscriptions(): BillingState {
     [shouldQuery, sessionId]
   );
   const results = useQueries(queries);
-  if (deploymentOpen === false) return { status: 'unavailable' };
-  if (deploymentOpen === null || authState === undefined) return { status: 'loading' };
+  if (queryState === 'unavailable') return { status: 'unavailable' };
+  if (queryState === 'loading') return { status: 'loading' };
   if (!shouldQuery) return { status: 'ready', billing: EMPTY_BILLING };
-  const result = results.billing;
-  if (result instanceof Error) {
-    if (toClientError(result).code === 'FEATURE_DISABLED') return { status: 'unavailable' };
-    throw result;
-  }
-  if (result === undefined) return { status: 'loading' };
-  return { status: 'ready', billing: result ?? EMPTY_BILLING };
+  return resolveBillingResult(results.billing);
 }

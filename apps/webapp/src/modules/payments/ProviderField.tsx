@@ -40,15 +40,9 @@ type Props = {
   onReveal: (key: ProviderFieldKey) => void;
 };
 
-export function ProviderField(props: Props) {
-  return props.fieldKey === 'environment' ? (
-    <EnvironmentProviderField {...props} />
-  ) : (
-    <TextProviderField {...props} />
-  );
-}
+const SECRET_FIELDS = new Set<ProviderFieldKey>(['accessToken', 'secretKey', 'webhookSecret']);
 
-function EnvironmentProviderField({
+export function EnvironmentProviderField({
   fieldKey,
   id,
   label,
@@ -88,7 +82,7 @@ function EnvironmentProviderField({
   );
 }
 
-function TextProviderField({
+export function TextProviderField({
   fieldKey: key,
   id,
   label,
@@ -110,93 +104,260 @@ function TextProviderField({
   onBlur,
   onReveal,
 }: Props) {
+  const inputAttributes = textInputAttributes({
+    fieldKey: key,
+    id,
+    value,
+    saved,
+    focused,
+    revealed,
+  });
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id}>{label}</Label>
-        {secret && saved && (
-          <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Configured
-          </span>
-        )}
-      </div>
-      <div className={secret ? 'relative' : undefined}>
-        <Input
-          ref={inputRef}
-          id={id}
-          type={secret ? (revealed ? 'text' : 'password') : 'text'}
-          value={secret && saved && !focused && !value ? '•'.repeat(32) : value}
-          placeholder={
-            secret
-              ? saved
-                ? 'Enter a new secret (leave empty to keep current)'
-                : key === 'accessToken'
-                  ? 'polar_oat_…'
-                  : 'whsec_…'
-              : undefined
-          }
-          className={secret ? 'pr-10' : undefined}
-          disabled={locked}
-          onChange={(event) => onUpdate(key, event.target.value)}
-          onFocus={() => onFocus(key)}
-          onBlur={() => onBlur(key)}
-          aria-invalid={error || (key === 'secretKey' && modeInvalid) ? true : undefined}
-          aria-describedby={error ? `${id}-error` : `${id}-help`}
-          autoComplete={secret ? 'off' : undefined}
-          spellCheck={secret ? false : undefined}
-        />
-        {secret && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
-            onClick={() => onReveal(key)}
-            tabIndex={-1}
-          >
-            {revealed ? (
-              <EyeOff className="h-4 w-4 text-muted-foreground" />
-            ) : (
-              <Eye className="h-4 w-4 text-muted-foreground" />
-            )}
-            <span className="sr-only">{revealed ? `Hide ${label}` : `Show ${label}`}</span>
-          </Button>
-        )}
-      </div>
-      {key === 'secretKey' && (
-        <>
-          <p
-            id="stripe-mode"
-            className={`text-xs ${modeInvalid ? 'text-destructive' : 'text-muted-foreground'}`}
-            aria-live="polite"
-            role={modeInvalid ? 'alert' : undefined}
-          >
-            {modeText}
-          </p>
-          {showModeWarning && (
-            <p className="text-xs text-muted-foreground">
-              Disable Stripe before switching between test and live mode.
-            </p>
-          )}
-        </>
-      )}
-      {key === 'accountId' && showAccountKeyWarning && (
-        <p className="text-xs text-muted-foreground">
-          Changing the account requires a new secret key.
-        </p>
-      )}
-      {locked && (
-        <p className="text-xs text-muted-foreground">{`Disable ${key === 'accountId' ? 'Stripe' : 'Polar'} before changing the ${key === 'accountId' ? 'account' : 'organization ID'}.`}</p>
-      )}
-      {error ? (
-        <FieldError id={id} error={error} />
-      ) : (
-        help && (
-          <p id={`${id}-help`} className="text-xs text-muted-foreground">
-            {help}
-          </p>
-        )
+      <TextFieldLabel id={id} label={label} secret={secret} saved={saved} />
+      <TextFieldInput
+        {...{
+          fieldKey: key,
+          id,
+          label,
+          value,
+          error,
+          locked,
+          secret,
+          saved,
+          revealed,
+          modeInvalid,
+          inputRef,
+          inputAttributes,
+          onUpdate,
+          onFocus,
+          onBlur,
+          onReveal,
+        }}
+      />
+      <TextFieldNotices
+        {...{
+          fieldKey: key,
+          modeText,
+          modeInvalid,
+          showModeWarning,
+          showAccountKeyWarning,
+          locked,
+        }}
+      />
+      <TextFieldHelp id={id} help={help} error={error} />
+    </div>
+  );
+}
+
+type TextInputAttributes = {
+  type: 'text' | 'password';
+  value: string;
+  placeholder?: string;
+  autoComplete?: 'off';
+  spellCheck?: boolean;
+  className?: string;
+};
+
+function textInputAttributes(
+  input: Pick<Props, 'fieldKey' | 'id' | 'value' | 'saved' | 'focused' | 'revealed'>
+): TextInputAttributes {
+  const secret = SECRET_FIELDS.has(input.fieldKey);
+  return {
+    type: inputType(secret, input.revealed),
+    value: inputValue(secret, input),
+    placeholder: inputPlaceholder(secret, input.fieldKey, input.saved),
+    autoComplete: secret ? 'off' : undefined,
+    spellCheck: secret ? false : undefined,
+    className: secret ? 'pr-10' : undefined,
+  };
+}
+
+function inputType(secret: boolean, revealed: boolean): 'text' | 'password' {
+  if (!secret || revealed) return 'text';
+  return 'password';
+}
+
+function inputValue(secret: boolean, input: Pick<Props, 'value' | 'saved' | 'focused'>): string {
+  if (secret && input.saved && !input.focused && !input.value) return '•'.repeat(32);
+  return input.value;
+}
+
+function inputPlaceholder(
+  secret: boolean,
+  key: ProviderFieldKey,
+  saved: boolean
+): string | undefined {
+  if (!secret) return undefined;
+  if (saved) return 'Enter a new secret (leave empty to keep current)';
+  return key === 'accessToken' ? 'polar_oat_…' : 'whsec_…';
+}
+
+function TextFieldLabel({
+  id,
+  label,
+  secret,
+  saved,
+}: Pick<Props, 'id' | 'label' | 'secret' | 'saved'>) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      {secret && saved && (
+        <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+          Configured
+        </span>
       )}
     </div>
   );
+}
+
+function TextFieldInput(
+  props: Pick<
+    Props,
+    | 'fieldKey'
+    | 'id'
+    | 'label'
+    | 'value'
+    | 'error'
+    | 'locked'
+    | 'secret'
+    | 'saved'
+    | 'revealed'
+    | 'inputRef'
+    | 'onUpdate'
+    | 'onFocus'
+    | 'onBlur'
+    | 'onReveal'
+    | 'modeInvalid'
+  > & { inputAttributes: TextInputAttributes }
+) {
+  const {
+    fieldKey,
+    id,
+    label,
+    error,
+    locked,
+    secret,
+    revealed,
+    inputRef,
+    onUpdate,
+    onFocus,
+    onBlur,
+    onReveal,
+    inputAttributes,
+  } = props;
+  return (
+    <div className={secret ? 'relative' : undefined}>
+      <Input
+        ref={inputRef}
+        id={id}
+        {...inputAttributes}
+        disabled={locked}
+        onChange={(event) => onUpdate(fieldKey, event.target.value)}
+        onFocus={() => onFocus(fieldKey)}
+        onBlur={() => onBlur(fieldKey)}
+        aria-invalid={error || (fieldKey === 'secretKey' && props.modeInvalid) ? true : undefined}
+        aria-describedby={error ? `${id}-error` : `${id}-help`}
+      />
+      {secret && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent"
+          onClick={() => onReveal(fieldKey)}
+          tabIndex={-1}
+        >
+          {revealed ? (
+            <EyeOff className="h-4 w-4 text-muted-foreground" />
+          ) : (
+            <Eye className="h-4 w-4 text-muted-foreground" />
+          )}
+          <span className="sr-only">{revealed ? `Hide ${label}` : `Show ${label}`}</span>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function TextFieldNotices({
+  fieldKey,
+  modeText,
+  modeInvalid,
+  showModeWarning,
+  showAccountKeyWarning,
+  locked,
+}: Pick<
+  Props,
+  'fieldKey' | 'modeText' | 'modeInvalid' | 'showModeWarning' | 'showAccountKeyWarning' | 'locked'
+>) {
+  return (
+    <>
+      <ModeNotice
+        fieldKey={fieldKey}
+        modeText={modeText}
+        modeInvalid={modeInvalid}
+        showModeWarning={showModeWarning}
+      />
+      <AccountNotice fieldKey={fieldKey} showWarning={showAccountKeyWarning} />
+      <LockNotice fieldKey={fieldKey} locked={locked} />
+    </>
+  );
+}
+
+function ModeNotice({
+  fieldKey,
+  modeText,
+  modeInvalid,
+  showModeWarning,
+}: Pick<Props, 'fieldKey' | 'modeText' | 'modeInvalid' | 'showModeWarning'>) {
+  if (fieldKey !== 'secretKey') return null;
+  return (
+    <>
+      <p
+        id="stripe-mode"
+        className={`text-xs ${modeInvalid ? 'text-destructive' : 'text-muted-foreground'}`}
+        aria-live="polite"
+        role={modeInvalid ? 'alert' : undefined}
+      >
+        {modeText}
+      </p>
+      {showModeWarning && (
+        <p className="text-xs text-muted-foreground">
+          Disable Stripe before switching between test and live mode.
+        </p>
+      )}
+    </>
+  );
+}
+
+function AccountNotice({
+  fieldKey,
+  showWarning,
+}: {
+  fieldKey: ProviderFieldKey;
+  showWarning: boolean;
+}) {
+  if (fieldKey !== 'accountId' || !showWarning) return null;
+  return (
+    <p className="text-xs text-muted-foreground">Changing the account requires a new secret key.</p>
+  );
+}
+
+function LockNotice({ fieldKey, locked }: { fieldKey: ProviderFieldKey; locked: boolean }) {
+  if (!locked) return null;
+  const provider = fieldKey === 'accountId' ? 'Stripe' : 'Polar';
+  const field = fieldKey === 'accountId' ? 'account' : 'organization ID';
+  return (
+    <p className="text-xs text-muted-foreground">{`Disable ${provider} before changing the ${field}.`}</p>
+  );
+}
+
+function TextFieldHelp({ id, help, error }: Pick<Props, 'id' | 'help' | 'error'>) {
+  if (error) return <FieldError id={id} error={error} />;
+  return help ? (
+    <p id={`${id}-help`} className="text-xs text-muted-foreground">
+      {help}
+    </p>
+  ) : null;
 }

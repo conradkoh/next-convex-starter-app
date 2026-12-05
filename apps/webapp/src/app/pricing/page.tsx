@@ -75,13 +75,26 @@ function blockingPlanAction(
   };
 }
 
-export default function PricingPage() {
-  const { isLoading: appInfoLoading } = useAppInfo();
-  const paymentsAvailable = usePaymentsAvailable();
-  const deploymentOpen = usePaymentsDeploymentOpen();
-  const googleAuthAvailable = useGoogleAuthAvailable();
-  const authState = useAuthState();
-  const billingState = useBillingSubscriptions();
+function checkoutFailure(error: unknown) {
+  const parsed = toClientError(error);
+  const reason =
+    parsed.code === 'CONFLICT' && typeof parsed.details?.reason === 'string'
+      ? parsed.details.reason
+      : null;
+  const messages: Record<string, string> = {
+    existing_subscription: 'You already have a subscription. Manage it from billing.',
+    checkout_in_progress:
+      'A checkout is already in progress. Complete it or wait for it to expire before starting another.',
+  };
+  return {
+    reason,
+    message:
+      (reason ? messages[reason] : undefined) ??
+      describeError(error, { fallback: 'Checkout could not start. Please try again.' }).message,
+  };
+}
+
+function usePricingCheckout() {
   const createCheckout = useSessionAction(api.payments.createCheckout);
   const [pendingPlan, setPendingPlan] = useState<PaymentPlanKey | null>(null);
   const pendingRef = useRef(false);
@@ -90,23 +103,6 @@ export default function PricingPage() {
     message: string;
     showManage: boolean;
   } | null>(null);
-  const isAuthLoading = authState === undefined;
-  const cards = billingState.status === 'ready' ? billingState.billing.cards : [];
-  const hasBlockingSubscription =
-    billingState.status === 'ready' && billingState.billing.hasBlockingSubscription;
-  const blockingCards = cards.filter((card) => !card.canStartCheckout);
-  const currentPlans = new Set(blockingCards.map((card) => card.planKey));
-  const checkoutUnavailable = paymentsAvailable !== true || billingState.status === 'unavailable';
-  const isLoading =
-    deploymentOpen !== false &&
-    (appInfoLoading ||
-      isAuthLoading ||
-      deploymentOpen === null ||
-      (deploymentOpen === true &&
-        (billingState.status === 'loading' || paymentsAvailable === null)));
-  const isFullUser = authState?.state === 'authenticated' && authState.user.type === 'full';
-  const isAnonymous = authState?.state === 'authenticated' && authState.user.type === 'anonymous';
-  const isGuest = authState?.state === 'unauthenticated';
   const handleSubscribe = useCallback(
     async (planKey: PaymentPlanKey) => {
       if (pendingRef.current) return;
@@ -117,25 +113,73 @@ export default function PricingPage() {
         const { url } = await createCheckout({ planKey });
         window.location.assign(url);
       } catch (error) {
-        const parsed = toClientError(error);
-        const reason =
-          parsed.code === 'CONFLICT' && typeof parsed.details?.reason === 'string'
-            ? parsed.details.reason
-            : null;
-        const message =
-          reason === 'existing_subscription'
-            ? 'You already have a subscription. Manage it from billing.'
-            : reason === 'checkout_in_progress'
-              ? 'A checkout is already in progress. Complete it or wait for it to expire before starting another.'
-              : describeError(error, { fallback: 'Checkout could not start. Please try again.' })
-                  .message;
-        setCheckoutError({ planKey, message, showManage: reason === 'existing_subscription' });
+        const failure = checkoutFailure(error);
+        setCheckoutError({
+          planKey,
+          message: failure.message,
+          showManage: failure.reason === 'existing_subscription',
+        });
         pendingRef.current = false;
         setPendingPlan(null);
       }
     },
     [createCheckout]
   );
+  return { pendingPlan, checkoutError, handleSubscribe };
+}
+
+function getBillingCards(billingState: ReturnType<typeof useBillingSubscriptions>) {
+  if (billingState.status !== 'ready') return { cards: [], hasBlockingSubscription: false };
+  return billingState.billing;
+}
+
+function isCheckoutUnavailable(
+  paymentsAvailable: boolean | null,
+  billingState: ReturnType<typeof useBillingSubscriptions>
+) {
+  return paymentsAvailable !== true || billingState.status === 'unavailable';
+}
+
+function isPricingLoading(
+  deploymentOpen: boolean | null,
+  appInfoLoading: boolean,
+  authState: ReturnType<typeof useAuthState>,
+  billingState: ReturnType<typeof useBillingSubscriptions>,
+  paymentsAvailable: boolean | null
+) {
+  if (deploymentOpen === false) return false;
+  return (
+    appInfoLoading ||
+    authState === undefined ||
+    deploymentOpen === null ||
+    (deploymentOpen === true && (billingState.status === 'loading' || paymentsAvailable === null))
+  );
+}
+
+export default function PricingPage() {
+  const { isLoading: appInfoLoading } = useAppInfo();
+  const paymentsAvailable = usePaymentsAvailable();
+  const deploymentOpen = usePaymentsDeploymentOpen();
+  const googleAuthAvailable = useGoogleAuthAvailable();
+  const authState = useAuthState();
+  const billingState = useBillingSubscriptions();
+  const { pendingPlan, checkoutError, handleSubscribe } = usePricingCheckout();
+  const billing = getBillingCards(billingState);
+  const cards = billing.cards;
+  const hasBlockingSubscription = billing.hasBlockingSubscription;
+  const blockingCards = cards.filter((card) => !card.canStartCheckout);
+  const currentPlans = new Set(blockingCards.map((card) => card.planKey));
+  const checkoutUnavailable = isCheckoutUnavailable(paymentsAvailable, billingState);
+  const isLoading = isPricingLoading(
+    deploymentOpen,
+    appInfoLoading,
+    authState,
+    billingState,
+    paymentsAvailable
+  );
+  const isFullUser = authState?.state === 'authenticated' && authState.user.type === 'full';
+  const isAnonymous = authState?.state === 'authenticated' && authState.user.type === 'anonymous';
+  const isGuest = authState?.state === 'unauthenticated';
   const actionForPlan = (planKey: PaymentPlanKey) =>
     resolvePlanAction({
       planKey,
@@ -153,6 +197,47 @@ export default function PricingPage() {
   const billingAction =
     cards.length > 0 ? { href: '/app/billing', label: 'View billing' } : undefined;
   return (
+    <PricingPageContent
+      isLoading={isLoading}
+      closed={closed}
+      checkoutUnavailable={checkoutUnavailable}
+      billingAction={billingAction}
+      isAnonymous={isAnonymous}
+      googleAuthAvailable={googleAuthAvailable}
+      blockingCards={blockingCards}
+      currentPlans={currentPlans}
+      actionForPlan={actionForPlan}
+      checkoutError={checkoutError}
+    />
+  );
+}
+
+type PricingContentProps = {
+  isLoading: boolean;
+  closed: boolean;
+  checkoutUnavailable: boolean;
+  billingAction?: { href: string; label: string };
+  isAnonymous: boolean;
+  googleAuthAvailable: boolean | null;
+  blockingCards: { status: string }[];
+  currentPlans: Set<PaymentPlanKey>;
+  actionForPlan: (planKey: PaymentPlanKey) => PlanAction;
+  checkoutError: { planKey: PaymentPlanKey; message: string; showManage: boolean } | null;
+};
+
+function PricingPageContent({
+  isLoading,
+  closed,
+  checkoutUnavailable,
+  billingAction,
+  isAnonymous,
+  googleAuthAvailable,
+  blockingCards,
+  currentPlans,
+  actionForPlan,
+  checkoutError,
+}: PricingContentProps) {
+  return (
     <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-8 lg:py-10">
       <header className="space-y-2">
         <h1 className="text-2xl font-bold uppercase tracking-tight md:text-3xl">Pricing</h1>
@@ -162,59 +247,100 @@ export default function PricingPage() {
             : 'Monthly plans in US dollars. Manage your subscription from billing.'}
         </p>
       </header>
-      {isLoading && <PricingSkeleton />}
-      {!isLoading && (closed || checkoutUnavailable) && (
-        <div className="mt-6 max-w-xl">
-          <PaymentsUnavailableCard
-            title="Plans are not available"
-            description={
-              closed
-                ? 'Subscriptions are not available in this deployment.'
-                : 'New subscriptions are not available right now.'
-            }
-            action={closed ? undefined : billingAction}
-          />
-        </div>
-      )}
-      {!isLoading && !closed && !checkoutUnavailable && (
-        <>
-          {isAnonymous && (
-            <Alert className="mt-6">
-              <AlertCircle />
-              <AlertDescription>
-                {googleAuthAvailable === true
-                  ? 'Subscriptions need a full account. Connect Google from your profile to upgrade this temporary account.'
-                  : 'Subscriptions need a full account. Account upgrades are not available right now; see your profile for account details.'}
-              </AlertDescription>
-            </Alert>
-          )}
-          {featureFlags.disableLogin && (
-            <Alert className="mt-6">
-              <AlertDescription>
-                Sign-in is unavailable. You cannot start a subscription right now.
-              </AlertDescription>
-            </Alert>
-          )}
-          {blockingCards.some((card) => card.status !== 'active' && card.status !== 'trialing') && (
-            <Alert className="mt-6">
-              <AlertCircle />
-              <AlertDescription>
-                Your subscription needs attention.{' '}
-                <Link href="/app/billing" className="text-foreground underline underline-offset-4">
-                  Open billing
-                </Link>
-                .
-              </AlertDescription>
-            </Alert>
-          )}
-          <PlanGrid
-            currentPlans={currentPlans}
-            resolvePlanAction={actionForPlan}
-            checkoutError={checkoutError}
-          />
-        </>
-      )}
+      <PricingBody
+        {...{
+          isLoading,
+          closed,
+          checkoutUnavailable,
+          billingAction,
+          isAnonymous,
+          googleAuthAvailable,
+          blockingCards,
+          currentPlans,
+          actionForPlan,
+          checkoutError,
+        }}
+      />
     </main>
+  );
+}
+
+function PricingBody(props: PricingContentProps) {
+  if (props.isLoading) return <PricingSkeleton />;
+  if (props.closed || props.checkoutUnavailable)
+    return (
+      <div className="mt-6 max-w-xl">
+        <PaymentsUnavailableCard
+          title="Plans are not available"
+          description={
+            props.closed
+              ? 'Subscriptions are not available in this deployment.'
+              : 'New subscriptions are not available right now.'
+          }
+          action={props.closed ? undefined : props.billingAction}
+        />
+      </div>
+    );
+  return (
+    <>
+      <PricingContextAlerts
+        isAnonymous={props.isAnonymous}
+        googleAuthAvailable={props.googleAuthAvailable}
+        blockingCards={props.blockingCards}
+      />
+      <PlanGrid
+        currentPlans={props.currentPlans}
+        resolvePlanAction={props.actionForPlan}
+        checkoutError={props.checkoutError}
+      />
+    </>
+  );
+}
+
+function PricingContextAlerts({
+  isAnonymous,
+  googleAuthAvailable,
+  blockingCards,
+}: {
+  isAnonymous: boolean;
+  googleAuthAvailable: boolean | null;
+  blockingCards: { status: string }[];
+}) {
+  const needsAttention = blockingCards.some(
+    (card) => card.status !== 'active' && card.status !== 'trialing'
+  );
+  return (
+    <>
+      {isAnonymous && (
+        <Alert className="mt-6">
+          <AlertCircle />
+          <AlertDescription>
+            {googleAuthAvailable === true
+              ? 'Subscriptions need a full account. Connect Google from your profile to upgrade this temporary account.'
+              : 'Subscriptions need a full account. Account upgrades are not available right now; see your profile for account details.'}
+          </AlertDescription>
+        </Alert>
+      )}
+      {featureFlags.disableLogin && (
+        <Alert className="mt-6">
+          <AlertDescription>
+            Sign-in is unavailable. You cannot start a subscription right now.
+          </AlertDescription>
+        </Alert>
+      )}
+      {needsAttention && (
+        <Alert className="mt-6">
+          <AlertCircle />
+          <AlertDescription>
+            Your subscription needs attention.{' '}
+            <Link href="/app/billing" className="text-foreground underline underline-offset-4">
+              Open billing
+            </Link>
+            .
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
   );
 }
 

@@ -38,11 +38,183 @@ function BillingContent() {
   const deploymentOpen = usePaymentsDeploymentOpen();
   const authState = useAuthState();
   const billingState = useBillingSubscriptions();
+  const { managingRef, manageError, handleManage } = useBillingManagement();
+
+  if (authState?.state === 'unauthenticated') return <UnauthorizedPage />;
+  const isAnonymous = isAnonymousUser(authState);
+  const isLoading = isBillingLoading(authState, deploymentOpen, billingState);
+  const unavailable = isBillingUnavailable(deploymentOpen, billingState);
+  const billing = billingForState(billingState);
+  const cards = billing?.cards ?? [];
+  const hasBlockingSubscription = billing?.hasBlockingSubscription ?? false;
+  const checkoutReady = paymentsAvailable === true;
+  const waiting = waitingForProvider(returned, billing, hasBlockingSubscription);
+  const restartVisible = cards.length > 0 && !hasBlockingSubscription && checkoutReady;
+
+  return (
+    <BillingPageContent
+      {...{
+        isLoading,
+        unavailable,
+        waiting,
+        checkoutReady,
+        cards,
+        isAnonymous,
+        restartVisible,
+        managingRef,
+        manageError,
+        handleManage,
+      }}
+    />
+  );
+}
+
+function isAnonymousUser(authState: ReturnType<typeof useAuthState>) {
+  return authState?.state === 'authenticated' && authState.user.type === 'anonymous';
+}
+
+function isBillingLoading(
+  authState: ReturnType<typeof useAuthState>,
+  deploymentOpen: boolean | null,
+  billingState: ReturnType<typeof useBillingSubscriptions>
+) {
+  return (
+    authState === undefined ||
+    deploymentOpen === null ||
+    (deploymentOpen === true && billingState.status === 'loading')
+  );
+}
+
+function isBillingUnavailable(
+  deploymentOpen: boolean | null,
+  billingState: ReturnType<typeof useBillingSubscriptions>
+) {
+  return deploymentOpen === false || billingState.status === 'unavailable';
+}
+
+function billingForState(billingState: ReturnType<typeof useBillingSubscriptions>) {
+  return billingState.status === 'ready' ? billingState.billing : null;
+}
+
+function waitingForProvider(
+  returned: boolean,
+  billing: ReturnType<typeof billingForState>,
+  hasBlockingSubscription: boolean
+) {
+  return returned && billing !== null && !hasBlockingSubscription;
+}
+
+function BillingPageContent({
+  isLoading,
+  unavailable,
+  waiting,
+  checkoutReady,
+  cards,
+  isAnonymous,
+  restartVisible,
+  managingRef,
+  manageError,
+  handleManage,
+}: {
+  isLoading: boolean;
+  unavailable: boolean;
+  waiting: boolean;
+  checkoutReady: boolean;
+  cards: BillingCard[];
+  isAnonymous: boolean;
+  restartVisible: boolean;
+  managingRef: string | null;
+  manageError: { ref: string; message: string } | null;
+  handleManage: (card: BillingCard) => void;
+}) {
+  return (
+    <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-8">
+      <header className="space-y-2">
+        <h1 className="text-2xl font-bold uppercase tracking-tight md:text-3xl">Billing</h1>
+        <p className="text-sm text-muted-foreground">
+          Manage your subscriptions and payment details.
+        </p>
+      </header>
+      <div className="mt-6">
+        <BillingBody
+          {...{
+            isLoading,
+            unavailable,
+            waiting,
+            checkoutReady,
+            cards,
+            isAnonymous,
+            restartVisible,
+            managingRef,
+            manageError,
+            handleManage,
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function BillingBody(props: Parameters<typeof BillingPageContent>[0]) {
+  if (props.unavailable)
+    return <BillingUnavailable description="Payments are not configured for this deployment." />;
+  if (props.isLoading) return <BillingSkeleton />;
+  return (
+    <>
+      {props.waiting && <WaitingForProvider checkoutReady={props.checkoutReady} />}
+      {props.cards.length > 0 ? <BillingSubscriptions {...props} /> : <BillingEmpty {...props} />}
+    </>
+  );
+}
+
+function BillingSubscriptions(props: Parameters<typeof BillingPageContent>[0]) {
+  return (
+    <>
+      <ul aria-label="Your subscriptions" className="space-y-3">
+        {props.cards.map((card) => {
+          const providerLabel = PAYMENT_PROVIDER_LABELS[card.provider];
+          return (
+            <li key={card.subscriptionRef}>
+              <SubscriptionStatusCard
+                provider={card.provider}
+                providerLabel={providerLabel}
+                environment={card.environment}
+                planName={PAYMENT_PLANS[card.planKey].name}
+                presentation={describeSubscription(card, providerLabel)}
+                manageAvailable={card.manageAvailable}
+                manageDisabled={props.managingRef !== null}
+                isManaging={props.managingRef === card.subscriptionRef}
+                manageError={
+                  props.manageError?.ref === card.subscriptionRef ? props.manageError.message : null
+                }
+                onManage={() => props.handleManage(card)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {props.restartVisible && (
+        <Link href="/pricing" className="mt-4 block text-sm underline underline-offset-4">
+          Start a new subscription
+        </Link>
+      )}
+    </>
+  );
+}
+
+function BillingEmpty(props: Parameters<typeof BillingPageContent>[0]) {
+  if (props.waiting) return null;
+  if (props.checkoutReady) return <NoSubscriptionCard isAnonymous={props.isAnonymous} />;
+  return (
+    <BillingUnavailable description="You have no subscriptions, and new subscriptions are not available right now." />
+  );
+}
+
+function useBillingManagement() {
   const createPortal = useSessionAction(api.payments.createCustomerSession);
   const [managingRef, setManagingRef] = useState<string | null>(null);
   const [manageError, setManageError] = useState<{ ref: string; message: string } | null>(null);
   const managePending = useRef(false);
-
   async function handleManage(card: BillingCard) {
     if (managePending.current) return;
     managePending.current = true;
@@ -61,81 +233,7 @@ function BillingContent() {
       setManagingRef(null);
     }
   }
-
-  if (authState?.state === 'unauthenticated') return <UnauthorizedPage />;
-  const isAnonymous = authState?.state === 'authenticated' && authState.user.type === 'anonymous';
-  const isLoading =
-    authState === undefined ||
-    deploymentOpen === null ||
-    (deploymentOpen === true && billingState.status === 'loading');
-  const unavailable = deploymentOpen === false || billingState.status === 'unavailable';
-  const billing = billingState.status === 'ready' ? billingState.billing : null;
-  const cards = billing?.cards ?? [];
-  const hasBlockingSubscription = billing?.hasBlockingSubscription ?? false;
-  const checkoutReady = paymentsAvailable === true;
-  const waiting = returned && billing !== null && !hasBlockingSubscription;
-  const restartVisible = cards.length > 0 && !hasBlockingSubscription && checkoutReady;
-
-  let content;
-  if (unavailable) {
-    content = <BillingUnavailable description="Payments are not configured for this deployment." />;
-  } else if (isLoading) {
-    content = <BillingSkeleton />;
-  } else {
-    content = (
-      <>
-        {waiting && <WaitingForProvider checkoutReady={checkoutReady} />}
-        {cards.length > 0 ? (
-          <>
-            <ul aria-label="Your subscriptions" className="space-y-3">
-              {cards.map((card) => {
-                const providerLabel = PAYMENT_PROVIDER_LABELS[card.provider];
-                return (
-                  <li key={card.subscriptionRef}>
-                    <SubscriptionStatusCard
-                      provider={card.provider}
-                      providerLabel={providerLabel}
-                      environment={card.environment}
-                      planName={PAYMENT_PLANS[card.planKey].name}
-                      presentation={describeSubscription(card, providerLabel)}
-                      manageAvailable={card.manageAvailable}
-                      manageDisabled={managingRef !== null}
-                      isManaging={managingRef === card.subscriptionRef}
-                      manageError={
-                        manageError?.ref === card.subscriptionRef ? manageError.message : null
-                      }
-                      onManage={() => void handleManage(card)}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-            {restartVisible && (
-              <Link href="/pricing" className="mt-4 block text-sm underline underline-offset-4">
-                Start a new subscription
-              </Link>
-            )}
-          </>
-        ) : waiting ? null : checkoutReady ? (
-          <NoSubscriptionCard isAnonymous={isAnonymous} />
-        ) : (
-          <BillingUnavailable description="You have no subscriptions, and new subscriptions are not available right now." />
-        )}
-      </>
-    );
-  }
-
-  return (
-    <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-8">
-      <header className="space-y-2">
-        <h1 className="text-2xl font-bold uppercase tracking-tight md:text-3xl">Billing</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage your subscriptions and payment details.
-        </p>
-      </header>
-      <div className="mt-6">{content}</div>
-    </div>
-  );
+  return { managingRef, manageError, handleManage };
 }
 
 function BillingUnavailable({ description }: { description: string }) {

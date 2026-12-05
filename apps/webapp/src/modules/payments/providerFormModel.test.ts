@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { POLAR_FORM_MODEL, STRIPE_FORM_MODEL, stripeModeLine } from './providerFormModel';
+import {
+  mapProviderSaveFailure,
+  POLAR_FORM_MODEL,
+  STRIPE_FORM_MODEL,
+  stripeModeLine,
+} from './providerFormModel';
 
 describe('stripeModeLine', () => {
   it('uses a neutral line when no key is available', () => {
@@ -44,6 +49,16 @@ describe('stripeModeLine', () => {
 });
 
 describe('provider form models', () => {
+  it('maps provider validation fields and conflicts to form state', () => {
+    expect(mapProviderSaveFailure('stripe', 'INVALID_INPUT', 'priceIds.pro')).toEqual({
+      field: 'pro',
+      conflict: false,
+    });
+    expect(mapProviderSaveFailure('polar', 'CONFLICT', 'unknown')).toEqual({
+      field: undefined,
+      conflict: true,
+    });
+  });
   it.each([POLAR_FORM_MODEL, STRIPE_FORM_MODEL])(
     '%s has distinct labels for its fields',
     (model) => {
