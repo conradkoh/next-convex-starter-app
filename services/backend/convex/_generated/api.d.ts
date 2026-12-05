@@ -29,8 +29,10 @@ import type * as sessionActivity from "../sessionActivity.js";
 import type * as sessions from "../sessions.js";
 import type * as stripeWebhook from "../stripeWebhook.js";
 import type * as system_auth_google from "../system/auth/google.js";
+import type * as system_payments_admin from "../system/payments/admin.js";
 import type * as system_payments_polar from "../system/payments/polar.js";
 import type * as system_payments_selection from "../system/payments/selection.js";
+import type * as system_payments_shared from "../system/payments/shared.js";
 import type * as system_payments_stripe from "../system/payments/stripe.js";
 
 import type {
@@ -61,8 +63,10 @@ declare const fullApi: ApiFromModules<{
   sessions: typeof sessions;
   stripeWebhook: typeof stripeWebhook;
   "system/auth/google": typeof system_auth_google;
+  "system/payments/admin": typeof system_payments_admin;
   "system/payments/polar": typeof system_payments_polar;
   "system/payments/selection": typeof system_payments_selection;
+  "system/payments/shared": typeof system_payments_shared;
   "system/payments/stripe": typeof system_payments_stripe;
 }>;
 
