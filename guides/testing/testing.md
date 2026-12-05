@@ -83,7 +83,7 @@ Upstream template flows live in `apps/webapp/tests/e2e/specs/upstream/` and are 
 
 ### Local gates and CI
 
-See [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities. Pull requests targeting `master` run the repository-owned E2E suite through `.github/workflows/e2e.yml`. CI starts an ephemeral Convex backend and enables E2E seeding automatically. For manual runs of admin specs, enable `E2E_SEEDING_ENABLED` on the configured non-production Convex deployment — see [E2E admin seeding](../../apps/webapp/tests/e2e/README.md#e2e-admin-seeding).
+See [Local gates](../../AGENTS.md#local-gates) for the authoritative hook and CI responsibilities. Every push and pull request runs the repository-owned E2E suite through `.github/workflows/e2e.yml`. CI starts an ephemeral Convex backend and enables E2E seeding automatically. For manual runs of admin specs, enable `E2E_SEEDING_ENABLED` on the configured non-production Convex deployment — see [E2E admin seeding](../../apps/webapp/tests/e2e/README.md#e2e-admin-seeding).
 
 ### Policy
 
