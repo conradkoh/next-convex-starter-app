@@ -1,6 +1,12 @@
 'use client';
 
 import { EnvironmentProviderField, TextProviderField } from '@/modules/payments/ProviderField';
+import {
+  LOCKED_FIELDS,
+  SECRET_FIELDS,
+  idFor,
+  labelFor,
+} from '@/modules/payments/providerFormModel';
 import type { ProviderFieldKey, ProviderFormModel } from '@/modules/payments/providerFormModel';
 
 type Props = {
@@ -24,16 +30,6 @@ type Props = {
   onReveal: (key: ProviderFieldKey) => void;
 };
 
-function fieldValue(
-  values: Partial<Record<ProviderFieldKey, string>>,
-  key: ProviderFieldKey,
-  provider: string
-) {
-  const value = values[key];
-  if (value === undefined) throw new Error(`Missing ${provider} field value: ${key}`);
-  return value;
-}
-
 function fieldHelp(
   key: ProviderFieldKey,
   provider: 'polar' | 'stripe',
@@ -56,14 +52,8 @@ function fieldHelp(
   return key === 'pro' || key === 'business' ? (help.basic ?? null) : (help[key] ?? null);
 }
 
-const LOCKED_FIELDS = {
-  polar: ['environment', 'organizationId'],
-  stripe: ['accountId'],
-} as const;
-const SECRET_FIELDS = new Set<ProviderFieldKey>(['accessToken', 'secretKey', 'webhookSecret']);
-
 function fieldLocked(provider: 'polar' | 'stripe', key: ProviderFieldKey, enabled: boolean) {
-  return enabled && (LOCKED_FIELDS[provider] as readonly string[]).includes(key);
+  return enabled && LOCKED_FIELDS[provider].some((field) => field === key);
 }
 
 function modeWarning(
@@ -94,11 +84,6 @@ function accountKeyWarning(
   );
 }
 
-const FIELD_RENDERERS = {
-  environment: EnvironmentProviderField,
-  text: TextProviderField,
-};
-
 export function ProviderFieldEntry(props: Props) {
   const {
     fieldKey,
@@ -120,10 +105,9 @@ export function ProviderFieldEntry(props: Props) {
     onBlur,
     onReveal,
   } = props;
-  const id = fieldValue(model.fieldIds, fieldKey, model.provider);
-  const label = fieldValue(model.labels, fieldKey, model.provider);
-  const renderer = FIELD_RENDERERS[fieldKey === 'environment' ? 'environment' : 'text'];
-  return renderer({
+  const id = idFor(model, fieldKey);
+  const label = labelFor(model, fieldKey);
+  const fieldProps = {
     fieldKey,
     id,
     label,
@@ -139,10 +123,12 @@ export function ProviderFieldEntry(props: Props) {
     modeInvalid,
     showModeWarning: modeWarning(fieldKey, enabled, savedMode, modeText),
     showAccountKeyWarning: accountKeyWarning(fieldKey, savedAccount, value, secretKey),
-    inputRef: (node) => onInputRef(fieldKey, node),
+    inputRef: (node: HTMLInputElement | null) => onInputRef(fieldKey, node),
     onUpdate,
     onFocus,
     onBlur,
     onReveal,
-  });
+  };
+  const Renderer = fieldKey === 'environment' ? EnvironmentProviderField : TextProviderField;
+  return <Renderer {...fieldProps} />;
 }

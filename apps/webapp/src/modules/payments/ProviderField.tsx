@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { SECRET_FIELDS } from '@/modules/payments/providerFormModel';
 import type { ProviderFieldKey } from '@/modules/payments/providerFormModel';
 
 type Props = {
@@ -39,8 +40,6 @@ type Props = {
   onBlur: (key: ProviderFieldKey) => void;
   onReveal: (key: ProviderFieldKey) => void;
 };
-
-const SECRET_FIELDS = new Set<ProviderFieldKey>(['accessToken', 'secretKey', 'webhookSecret']);
 
 export function EnvironmentProviderField({
   fieldKey,
@@ -116,34 +115,30 @@ export function TextProviderField({
     <div className="space-y-2">
       <TextFieldLabel id={id} label={label} secret={secret} saved={saved} />
       <TextFieldInput
-        {...{
-          fieldKey: key,
-          id,
-          label,
-          value,
-          error,
-          locked,
-          secret,
-          saved,
-          revealed,
-          modeInvalid,
-          inputRef,
-          inputAttributes,
-          onUpdate,
-          onFocus,
-          onBlur,
-          onReveal,
-        }}
+        fieldKey={key}
+        id={id}
+        label={label}
+        value={value}
+        error={error}
+        locked={locked}
+        secret={secret}
+        saved={saved}
+        revealed={revealed}
+        modeInvalid={modeInvalid}
+        inputRef={inputRef}
+        inputAttributes={inputAttributes}
+        onUpdate={onUpdate}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onReveal={onReveal}
       />
       <TextFieldNotices
-        {...{
-          fieldKey: key,
-          modeText,
-          modeInvalid,
-          showModeWarning,
-          showAccountKeyWarning,
-          locked,
-        }}
+        fieldKey={key}
+        modeText={modeText}
+        modeInvalid={modeInvalid}
+        showModeWarning={showModeWarning}
+        showAccountKeyWarning={showAccountKeyWarning}
+        locked={locked}
       />
       <TextFieldHelp id={id} help={help} error={error} />
     </div>

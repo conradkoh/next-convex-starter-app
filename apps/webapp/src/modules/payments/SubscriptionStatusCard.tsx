@@ -37,15 +37,17 @@ function SubscriptionDate({ presentation }: { presentation: SubscriptionPresenta
   );
 }
 
-function SubscriptionManage({ props }: { props: SubscriptionStatusCardProps }) {
-  const {
-    providerLabel,
-    manageAvailable,
-    manageDisabled = false,
-    isManaging,
-    manageError,
-    onManage,
-  } = props;
+function SubscriptionManage({
+  providerLabel,
+  manageAvailable,
+  manageDisabled = false,
+  isManaging,
+  manageError,
+  onManage,
+}: Pick<
+  SubscriptionStatusCardProps,
+  'providerLabel' | 'manageAvailable' | 'manageDisabled' | 'isManaging' | 'manageError' | 'onManage'
+>) {
   return (
     <div className="space-y-2">
       <Button
@@ -114,16 +116,12 @@ export function SubscriptionStatusCard({
         <SubscriptionDate presentation={presentation} />
         {presentation.note && <p className="text-xs text-muted-foreground">{presentation.note}</p>}
         <SubscriptionManage
-          props={
-            {
-              providerLabel,
-              manageAvailable,
-              manageDisabled,
-              isManaging,
-              manageError,
-              onManage,
-            } as SubscriptionStatusCardProps
-          }
+          providerLabel={providerLabel}
+          manageAvailable={manageAvailable}
+          manageDisabled={manageDisabled}
+          isManaging={isManaging}
+          manageError={manageError}
+          onManage={onManage}
         />
       </CardContent>
     </Card>

@@ -53,18 +53,16 @@ function BillingContent() {
 
   return (
     <BillingPageContent
-      {...{
-        isLoading,
-        unavailable,
-        waiting,
-        checkoutReady,
-        cards,
-        isAnonymous,
-        restartVisible,
-        managingRef,
-        manageError,
-        handleManage,
-      }}
+      isLoading={isLoading}
+      unavailable={unavailable}
+      waiting={waiting}
+      checkoutReady={checkoutReady}
+      cards={cards}
+      isAnonymous={isAnonymous}
+      restartVisible={restartVisible}
+      managingRef={managingRef}
+      manageError={manageError}
+      handleManage={handleManage}
     />
   );
 }
@@ -137,18 +135,16 @@ function BillingPageContent({
       </header>
       <div className="mt-6">
         <BillingBody
-          {...{
-            isLoading,
-            unavailable,
-            waiting,
-            checkoutReady,
-            cards,
-            isAnonymous,
-            restartVisible,
-            managingRef,
-            manageError,
-            handleManage,
-          }}
+          isLoading={isLoading}
+          unavailable={unavailable}
+          waiting={waiting}
+          checkoutReady={checkoutReady}
+          cards={cards}
+          isAnonymous={isAnonymous}
+          restartVisible={restartVisible}
+          managingRef={managingRef}
+          manageError={manageError}
+          handleManage={handleManage}
         />
       </div>
     </div>

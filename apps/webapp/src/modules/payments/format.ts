@@ -161,11 +161,21 @@ function subscriptionPresentations(
   return presentations[status];
 }
 
-function isPausedProviderStatus(status: ProviderStatus): boolean {
-  return PAUSED_PROVIDER_STATUSES.has(status);
-}
+const PAUSED_PROVIDER_STATUS: Record<ProviderStatus, boolean> = {
+  incomplete: false,
+  incomplete_expired: false,
+  trialing: false,
+  active: false,
+  past_due: false,
+  canceled: false,
+  unpaid: false,
+  paused: true,
+  trial_ended: false,
+};
 
-const PAUSED_PROVIDER_STATUSES = new Set<ProviderStatus>(['paused']);
+function isPausedProviderStatus(status: ProviderStatus): boolean {
+  return PAUSED_PROVIDER_STATUS[status];
+}
 
 export const PAYMENTS_STATUS_LABEL: Record<PaymentsStatus, string> = {
   enabled: 'Enabled',

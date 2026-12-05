@@ -237,12 +237,7 @@ export function ActiveProviderCard({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [result, setResult] = useState<{
-    variant: 'default' | 'destructive';
-    title: string;
-    message: string;
-    conflict?: boolean;
-  } | null>(null);
+  const [result, setResult] = useState<SelectionResult>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const label = (provider: PaymentProvider | null) =>
     provider ? PAYMENT_PROVIDER_LABELS[provider] : 'None';

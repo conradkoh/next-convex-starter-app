@@ -9,18 +9,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { ProviderFormModel } from '@/modules/payments/providerFormModel';
+import type { FormResult, ProviderFormModel } from '@/modules/payments/providerFormModel';
 
-type Result = {
-  variant: 'default' | 'destructive';
-  title: string;
-  message: string;
-  issues?: string[];
-  conflict?: boolean;
-} | null;
 type Props = {
   model: ProviderFormModel;
-  result: Result;
+  result: FormResult;
   pending: boolean;
   configured: boolean;
   webhookUrl: string | null;
@@ -187,7 +180,13 @@ export function ProviderConfigurationCard(props: Props) {
           onCopy={onCopy}
         />
         <ConfigurationActions
-          {...{ model, pending, configured, resetRef, onSave, onTest, onResetClick }}
+          model={model}
+          pending={pending}
+          configured={configured}
+          resetRef={resetRef}
+          onSave={onSave}
+          onTest={onTest}
+          onResetClick={onResetClick}
         />
       </CardContent>
     </Card>

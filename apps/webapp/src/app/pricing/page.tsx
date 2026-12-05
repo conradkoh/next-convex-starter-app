@@ -20,7 +20,10 @@ import {
 import { useAuthState } from '@/modules/auth/AuthProvider';
 import { PaymentsUnavailableCard } from '@/modules/payments/PaymentsUnavailableCard';
 import { PlanCard, type PlanAction } from '@/modules/payments/PlanCard';
-import { useBillingSubscriptions } from '@/modules/payments/useCurrentSubscription';
+import {
+  useBillingSubscriptions,
+  type BillingCard,
+} from '@/modules/payments/useCurrentSubscription';
 
 function resolvePlanAction(input: {
   planKey: PaymentPlanKey;
@@ -81,15 +84,16 @@ function checkoutFailure(error: unknown) {
     parsed.code === 'CONFLICT' && typeof parsed.details?.reason === 'string'
       ? parsed.details.reason
       : null;
-  const messages: Record<string, string> = {
-    existing_subscription: 'You already have a subscription. Manage it from billing.',
-    checkout_in_progress:
-      'A checkout is already in progress. Complete it or wait for it to expire before starting another.',
-  };
+  const message =
+    reason === 'existing_subscription'
+      ? 'You already have a subscription. Manage it from billing.'
+      : reason === 'checkout_in_progress'
+        ? 'A checkout is already in progress. Complete it or wait for it to expire before starting another.'
+        : undefined;
   return {
     reason,
     message:
-      (reason ? messages[reason] : undefined) ??
+      message ??
       describeError(error, { fallback: 'Checkout could not start. Please try again.' }).message,
   };
 }
@@ -219,7 +223,7 @@ type PricingContentProps = {
   billingAction?: { href: string; label: string };
   isAnonymous: boolean;
   googleAuthAvailable: boolean | null;
-  blockingCards: { status: string }[];
+  blockingCards: Pick<BillingCard, 'status'>[];
   currentPlans: Set<PaymentPlanKey>;
   actionForPlan: (planKey: PaymentPlanKey) => PlanAction;
   checkoutError: { planKey: PaymentPlanKey; message: string; showManage: boolean } | null;
@@ -248,18 +252,16 @@ function PricingPageContent({
         </p>
       </header>
       <PricingBody
-        {...{
-          isLoading,
-          closed,
-          checkoutUnavailable,
-          billingAction,
-          isAnonymous,
-          googleAuthAvailable,
-          blockingCards,
-          currentPlans,
-          actionForPlan,
-          checkoutError,
-        }}
+        isLoading={isLoading}
+        closed={closed}
+        checkoutUnavailable={checkoutUnavailable}
+        billingAction={billingAction}
+        isAnonymous={isAnonymous}
+        googleAuthAvailable={googleAuthAvailable}
+        blockingCards={blockingCards}
+        currentPlans={currentPlans}
+        actionForPlan={actionForPlan}
+        checkoutError={checkoutError}
       />
     </main>
   );
@@ -304,7 +306,7 @@ function PricingContextAlerts({
 }: {
   isAnonymous: boolean;
   googleAuthAvailable: boolean | null;
-  blockingCards: { status: string }[];
+  blockingCards: Pick<BillingCard, 'status'>[];
 }) {
   const needsAttention = blockingCards.some(
     (card) => card.status !== 'active' && card.status !== 'trialing'
