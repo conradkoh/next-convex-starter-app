@@ -24,6 +24,20 @@ test.describe('Payments default-off', { tag: [TAG_UPSTREAM, TAG_NAV] }, () => {
 });
 
 adminTest.describe('Payments default-off admin state', { tag: [TAG_UPSTREAM, TAG_NAV] }, () => {
+  adminTest('closed payment pages fit a 320px viewport', async ({ systemAdminPage }) => {
+    await systemAdminPage.setViewportSize({ width: 320, height: 568 });
+    for (const [route, text] of [
+      ['/pricing', 'Plans are not available'],
+      ['/app/billing', 'Billing is not available'],
+    ] as const) {
+      await systemAdminPage.goto(route);
+      await expect(systemAdminPage.getByText(text, { exact: true })).toBeVisible();
+      await expect
+        .poll(() => systemAdminPage.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(320);
+    }
+  });
+
   adminTest(
     'system admin sees Payments status and locked config route',
     async ({ systemAdminPage }) => {

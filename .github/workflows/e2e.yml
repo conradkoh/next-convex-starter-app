@@ -107,11 +107,7 @@ jobs:
       - name: Run upstream E2E tests
         if: steps.discover.outputs.has_tests == 'true' && github.repository == 'conradkoh/next-convex-starter-app'
         run: |
-          pnpm --filter @workspace/webapp exec playwright test \
-            --config=tests/e2e/playwright.config.ts \
-            --grep @upstream \
-            --grep-invert "payment surfaces fit a 320px viewport" \
-            --pass-with-no-tests
+          pnpm --filter @workspace/webapp e2e:upstream:default-off
 
           backup="$RUNNER_TEMP/featureFlags.ts"
           cp services/backend/config/featureFlags.ts "$backup"
