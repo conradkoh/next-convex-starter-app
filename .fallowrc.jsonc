@@ -100,5 +100,8 @@
   },
   "audit": {
     "gate": "new-only",
+    // Unit tests do not emit Istanbul coverage, so keep CRAP as a secondary signal.
+    // Cyclomatic and cognitive limits still fail independently at their configured thresholds.
+    "maxCrap": 100,
   },
 }
