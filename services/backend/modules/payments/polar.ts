@@ -7,7 +7,9 @@
  */
 import type { ErrorDetails } from '@workspace/shared/domain/errors';
 
-import { PAYMENT_PLAN_KEYS, type NormalizedConfig } from './config';
+import type { CheckoutInspection, HostedCheckout } from './adapter';
+import { PAYMENT_PLAN_KEYS } from './config';
+import type { ActivePaymentsConfig, NormalizedConfig } from './config';
 import {
   PAYMENT_CURRENCY,
   PAYMENT_INTERVAL,
@@ -416,14 +418,11 @@ function portalUrl(
   return matches ? hostedUrl(body.customer_portal_url) : null;
 }
 
-/**
- * Creates one hosted checkout for the selected plan. The product, price, and customer
- * come from server-owned values. Returns only the URL. Makes one provider attempt.
- */
-export async function createPolarCheckout(
+/** Creates a Polar checkout and returns the durable provider ID and expiry. */
+export async function createPolarHostedCheckout(
   config: CheckoutConfig,
   input: { planKey: PaymentPlanKey; userId: string; email: string }
-): Promise<{ url: string }> {
+): Promise<HostedCheckout> {
   const productId = config.productIds[input.planKey];
   if (!productId) throw new Error('Checkout product is missing for the selected plan.');
   const outcome = await sendPost(config, '/checkouts/', {
@@ -439,7 +438,54 @@ export async function createPolarCheckout(
   if (outcome.kind !== 'ok') throw genericStatusError(outcome);
   const url = checkoutUrl(outcome.body, config, input.planKey, productId);
   if (!url) throw providerError('provider_response');
-  return { url };
+  const checkoutId = outcome.body.id;
+  if (typeof checkoutId !== 'string' || checkoutId.length === 0 || checkoutId.length > 100) {
+    throw providerError('provider_response');
+  }
+  const parsedExpiry =
+    typeof outcome.body.expires_at === 'string' ? Date.parse(outcome.body.expires_at) : Number.NaN;
+  return {
+    url,
+    checkoutId,
+    expiresAt: Number.isFinite(parsedExpiry) ? parsedExpiry : Date.now() + 24 * 60 * 60 * 1000,
+  };
+}
+
+/** Reads a Polar checkout and fails closed when its identity or state cannot be verified. */
+export async function readPolarCheckout(
+  config: ActivePaymentsConfig,
+  input: { checkoutId: string; userId: string; catalogId: string }
+): Promise<CheckoutInspection> {
+  const response = await getPolar(config, `/checkouts/${encodeURIComponent(input.checkoutId)}`);
+  if (!response.ok || !isRecord(response.body)) return { kind: 'pending' };
+  const body = response.body;
+  if (!polarCheckoutMatches(body, config, input)) return { kind: 'pending' };
+  return inspectPolarCheckout(body);
+}
+
+function polarCheckoutMatches(
+  body: Record<string, unknown>,
+  config: ActivePaymentsConfig,
+  input: { checkoutId: string; userId: string; catalogId: string }
+): boolean {
+  return (
+    body.id === input.checkoutId &&
+    body.organization_id === config.organizationId &&
+    body.product_id === input.catalogId &&
+    body.external_customer_id === input.userId
+  );
+}
+
+function inspectPolarCheckout(body: Record<string, unknown>): CheckoutInspection {
+  if (body.status === 'open') {
+    const url = hostedUrl(body.url);
+    return url ? { kind: 'open', url } : { kind: 'pending' };
+  }
+  if ((body.status === 'expired' || body.status === 'failed') && body.subscription_id == null)
+    return { kind: 'not_payable' };
+  if (body.status === 'succeeded' && typeof body.subscription_id === 'string')
+    return { kind: 'completed', subscriptionId: body.subscription_id };
+  return { kind: 'pending' };
 }
 
 /**

@@ -24,7 +24,7 @@
     "typecheck": "turbo run typecheck",
     "codegen": "turbo run codegen",
     "find-deadcode": "fallow dead-code --baseline .fallow/baseline.json",
-    "code-audit": "fallow audit --dead-code-baseline .fallow/baseline.json",
+    "code-audit": "fallow audit --max-crap 100 --dead-code-baseline .fallow/baseline.json --health-baseline .fallow/health-baseline.json --dupes-baseline .fallow/dupes-baseline.json",
     "code-quality": "fallow dead-code --baseline .fallow/baseline.json && fallow dupes --baseline .fallow/dupes-baseline.json && fallow health --baseline .fallow/health-baseline.json --min-score 80",
     "code-quality:fix": "fallow fix --dry-run",
     "e2e": "turbo run e2e",

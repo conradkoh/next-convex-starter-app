@@ -31,6 +31,53 @@ export interface PlanCardProps {
   manageHref?: string;
   className?: string;
 }
+
+function PlanCardAction({ action, name }: { action: PlanAction; name: string }) {
+  if (action.kind === 'subscribe')
+    return (
+      <Button
+        size="lg"
+        className="w-full"
+        onClick={action.onClick}
+        disabled={action.disabled}
+        aria-label={`Subscribe to ${name}`}
+      >
+        {action.pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        {action.pending ? 'Opening checkout…' : action.label}
+      </Button>
+    );
+  if (action.kind === 'link')
+    return (
+      <Link href={action.href} className="block">
+        <Button variant={action.variant} size="lg" className="w-full" aria-label={action.ariaLabel}>
+          {action.label}
+        </Button>
+      </Link>
+    );
+  return (
+    <p className="flex h-10 items-center text-sm font-medium text-muted-foreground">
+      {action.label}
+    </p>
+  );
+}
+
+function PlanStatus({ message, manageHref }: { message: string | null; manageHref?: string }) {
+  return (
+    <div className="min-h-10">
+      {message && (
+        <div role="alert" className="text-xs text-destructive">
+          {message}
+          {manageHref && (
+            <Link href={manageHref} className="ml-1 underline">
+              Manage billing
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function PlanCard({
   name,
   amountCents,
@@ -63,47 +110,8 @@ export function PlanCard({
         <CardDescription className="text-pretty">{description}</CardDescription>
       </CardHeader>
       <CardContent className="mt-auto flex flex-col gap-2">
-        {action.kind === 'subscribe' && (
-          <Button
-            size="lg"
-            className="w-full"
-            onClick={action.onClick}
-            disabled={action.disabled}
-            aria-label={`Subscribe to ${name}`}
-          >
-            {action.pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {action.pending ? 'Opening checkout…' : action.label}
-          </Button>
-        )}
-        {action.kind === 'link' && (
-          <Link href={action.href} className="block">
-            <Button
-              variant={action.variant}
-              size="lg"
-              className="w-full"
-              aria-label={action.ariaLabel}
-            >
-              {action.label}
-            </Button>
-          </Link>
-        )}
-        {action.kind === 'none' && (
-          <p className="flex h-10 items-center text-sm font-medium text-muted-foreground">
-            {action.label}
-          </p>
-        )}
-        <div className="min-h-10">
-          {statusMessage && (
-            <div role="alert" className="text-xs text-destructive">
-              {statusMessage}
-              {manageHref && (
-                <Link href={manageHref} className="ml-1 underline">
-                  Manage billing
-                </Link>
-              )}
-            </div>
-          )}
-        </div>
+        <PlanCardAction action={action} name={name} />
+        <PlanStatus message={statusMessage} manageHref={manageHref} />
       </CardContent>
     </Card>
   );

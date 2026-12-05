@@ -1,5 +1,6 @@
 'use client';
 
+import { PAYMENT_PROVIDER_LABELS } from '@workspace/backend/config/paymentProviders';
 import { getSignupConfigLabel } from '@workspace/backend/config/signupMethods';
 import { CreditCard, Settings, Shield, Ticket, Users } from 'lucide-react';
 import { useMemo } from 'react';
@@ -31,10 +32,22 @@ export default function AdminDashboard() {
   const hasSystemAdminAccess = useHasPermission(SYSTEM_ADMIN_ACCESS_PERMISSION);
   const { appInfo, isLoading } = useAppInfo();
   const payments = useMemo(() => {
-    const status = appInfo?.paymentsDetails?.status ?? 'unconfigured';
+    const activeProvider = appInfo?.activeProvider ?? null;
+    const killSwitchOn = appInfo?.paymentsDetails?.killSwitchOn ?? false;
+    const status = killSwitchOn
+      ? 'disabled'
+      : activeProvider && appInfo?.providers?.[activeProvider]
+        ? appInfo.providers[activeProvider].status
+        : (appInfo?.paymentsDetails?.status ?? 'unconfigured');
+    const providerLabel =
+      !killSwitchOn && activeProvider ? PAYMENT_PROVIDER_LABELS[activeProvider] : null;
     return {
       status,
-      label: isLoading ? '...' : PAYMENTS_STATUS_LABEL[status],
+      label: isLoading
+        ? '...'
+        : providerLabel
+          ? `${providerLabel} · ${PAYMENTS_STATUS_LABEL[status]}`
+          : PAYMENTS_STATUS_LABEL[status],
       tone: TONE_TEXT_CLASS[PAYMENTS_STATUS_TONE[status]],
       description: isLoading
         ? 'Loading...'
@@ -44,7 +57,9 @@ export default function AdminDashboard() {
             ? appInfo?.paymentsDetails?.killSwitchOn
               ? 'Payments are off in this deployment'
               : 'Disabled by a system administrator'
-            : 'Polar configuration required',
+            : providerLabel
+              ? 'The active provider needs setup'
+              : 'No provider is configured',
     };
   }, [appInfo, isLoading]);
 

@@ -1,8 +1,17 @@
-import type { CurrentSubscription } from './useCurrentSubscription';
+import type { BillingCard } from './useCurrentSubscription';
 
 export type PaymentsStatus = 'disabled' | 'unconfigured' | 'enabled';
-export type SubscriptionStatus = CurrentSubscription['status'];
-type ProviderStatus = CurrentSubscription['providerStatus'];
+export type SubscriptionSummary = Pick<
+  BillingCard,
+  | 'planKey'
+  | 'status'
+  | 'providerStatus'
+  | 'currentPeriodEnd'
+  | 'endedAt'
+  | 'cancelAtPeriodEnd'
+  | 'canStartCheckout'
+>;
+type ProviderStatus = SubscriptionSummary['providerStatus'];
 export type SubscriptionTone = 'positive' | 'caution' | 'critical' | 'neutral';
 
 export function formatPlanPrice(amountCents: number): string {
@@ -13,7 +22,7 @@ export function formatPlanPrice(amountCents: number): string {
   }).format(amountCents / 100);
 }
 
-export function formatBillingDate(ms: number): string {
+function formatBillingDate(ms: number): string {
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -52,123 +61,120 @@ export interface SubscriptionPresentation {
   canRestart: boolean;
 }
 
-export function describeSubscription(input: CurrentSubscription): SubscriptionPresentation {
-  const date = (label: SubscriptionPresentation['dateLabel'], value: number | null) => ({
-    dateLabel: label,
-    dateValue: value === null ? null : formatBillingDate(value),
-  });
-  const base = { canRestart: input.canStartCheckout };
-  if (isPausedProviderStatus(input.providerStatus)) {
-    return {
-      ...base,
-      label: 'Paused',
-      tone: 'caution',
-      ...date(
-        input.cancelAtPeriodEnd ? 'Access ends' : null,
-        input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
-      ),
-      note: 'This subscription is paused. Manage it in billing to resume it.',
-    };
-  }
-  switch (input.status) {
-    case 'past_due':
-      return {
-        ...base,
-        label: 'Past due',
-        tone: 'caution',
-        ...date(
-          input.cancelAtPeriodEnd ? 'Access ends' : null,
-          input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
-        ),
-        note: 'Polar could not collect the latest payment. Update your payment method in billing to keep access.',
-      };
-    case 'incomplete':
-      return {
-        ...base,
-        label: 'Incomplete',
-        tone: 'caution',
-        ...date(null, null),
-        note: 'Polar has not finished setting up this subscription. Manage it in billing to finish setup.',
-      };
-    case 'expired':
-      return {
-        ...base,
-        label: 'Expired',
-        tone: 'critical',
-        ...date(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
-        note: 'This subscription has ended.',
-      };
-    case 'canceled':
-      return {
-        ...base,
-        label: 'Canceled',
-        tone: 'neutral',
-        ...date(
-          input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
-          input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
-        ),
-        note: 'This subscription has ended.',
-      };
-    case 'trialing':
-      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
-      return {
-        ...base,
-        label: 'Trialing',
-        tone: 'positive',
-        ...date('Next renewal', input.currentPeriodEnd),
-        note: 'Trial access is active until the renewal date.',
-      };
-    case 'active':
-      if (input.cancelAtPeriodEnd) return cancellationPresentation(input, base, date);
-      return {
-        ...base,
-        label: 'Active',
-        tone: 'positive',
-        ...date('Next renewal', input.currentPeriodEnd),
-        note: null,
-      };
-    default:
-      return assertNever(input.status);
-  }
+export function describeSubscription(
+  input: SubscriptionSummary,
+  providerLabel: string
+): SubscriptionPresentation {
+  if (isPausedProviderStatus(input.providerStatus)) return pausedPresentation(input);
+  if (input.cancelAtPeriodEnd && (input.status === 'active' || input.status === 'trialing'))
+    return cancellationPresentation(input);
+  return subscriptionPresentations(input.status, providerLabel, input);
 }
 
-function cancellationPresentation(
-  input: CurrentSubscription,
-  base: { canRestart: boolean },
-  date: (
-    label: SubscriptionPresentation['dateLabel'],
-    value: number | null
-  ) => Pick<SubscriptionPresentation, 'dateLabel' | 'dateValue'>
-): SubscriptionPresentation {
+function datePresentation(
+  label: SubscriptionPresentation['dateLabel'],
+  value: number | null
+): Pick<SubscriptionPresentation, 'dateLabel' | 'dateValue'> {
+  return { dateLabel: label, dateValue: value === null ? null : formatBillingDate(value) };
+}
+
+function cancellationPresentation(input: SubscriptionSummary): SubscriptionPresentation {
   return {
-    ...base,
+    canRestart: input.canStartCheckout,
     label: 'Cancels at period end',
     tone: 'caution',
-    ...date('Access ends', input.currentPeriodEnd),
+    ...datePresentation('Access ends', input.currentPeriodEnd),
     note: 'Your subscription will not renew. You keep access until the date shown.',
   };
 }
 
-function isPausedProviderStatus(status: ProviderStatus): boolean {
-  switch (status) {
-    case 'incomplete':
-    case 'incomplete_expired':
-    case 'trialing':
-    case 'active':
-    case 'past_due':
-    case 'canceled':
-    case 'unpaid':
-    case 'trial_ended':
-      return false;
-    case 'paused':
-      return true;
-    default:
-      return assertNever(status);
-  }
+function pausedPresentation(input: SubscriptionSummary): SubscriptionPresentation {
+  const hasScheduledEnd = input.cancelAtPeriodEnd;
+  return {
+    canRestart: input.canStartCheckout,
+    label: 'Paused',
+    tone: 'caution',
+    ...datePresentation(
+      hasScheduledEnd ? 'Access ends' : null,
+      hasScheduledEnd ? input.currentPeriodEnd : null
+    ),
+    note: 'This subscription is paused. Manage it in billing to resume it.',
+  };
 }
 
-function assertNever(value: never): never {
-  throw new Error(`Unhandled payment status: ${String(value)}`);
+function subscriptionPresentations(
+  status: SubscriptionSummary['status'],
+  providerLabel: string,
+  input: SubscriptionSummary
+): SubscriptionPresentation {
+  const base = { canRestart: input.canStartCheckout };
+  const presentations: Record<SubscriptionSummary['status'], SubscriptionPresentation> = {
+    past_due: {
+      ...base,
+      label: 'Past due',
+      tone: 'caution',
+      ...datePresentation(
+        input.cancelAtPeriodEnd ? 'Access ends' : null,
+        input.cancelAtPeriodEnd ? input.currentPeriodEnd : null
+      ),
+      note: `${providerLabel} could not collect the latest payment. Update your payment method in billing to keep access.`,
+    },
+    incomplete: {
+      ...base,
+      label: 'Incomplete',
+      tone: 'caution',
+      ...datePresentation(null, null),
+      note: `${providerLabel} has not finished setting up this subscription. Manage it in billing to finish setup.`,
+    },
+    expired: {
+      ...base,
+      label: 'Expired',
+      tone: 'critical',
+      ...datePresentation(input.endedAt !== null ? 'Access ended' : null, input.endedAt),
+      note: 'This subscription has ended.',
+    },
+    canceled: {
+      ...base,
+      label: 'Canceled',
+      tone: 'neutral',
+      ...datePresentation(
+        input.endedAt !== null ? 'Access ended' : input.cancelAtPeriodEnd ? 'Access ends' : null,
+        input.endedAt ?? (input.cancelAtPeriodEnd ? input.currentPeriodEnd : null)
+      ),
+      note: 'This subscription has ended.',
+    },
+    trialing: {
+      ...base,
+      label: 'Trialing',
+      tone: 'positive',
+      ...datePresentation('Next renewal', input.currentPeriodEnd),
+      note: 'Trial access is active until the renewal date.',
+    },
+    active: {
+      ...base,
+      label: 'Active',
+      tone: 'positive',
+      ...datePresentation('Next renewal', input.currentPeriodEnd),
+      note: null,
+    },
+  };
+  return presentations[status];
+}
+
+const PAUSED_PROVIDER_STATUS: Record<ProviderStatus, boolean> = {
+  incomplete: false,
+  incomplete_expired: false,
+  trialing: false,
+  active: false,
+  past_due: false,
+  canceled: false,
+  unpaid: false,
+  paused: true,
+  trial_ended: false,
+};
+
+function isPausedProviderStatus(status: ProviderStatus): boolean {
+  return PAUSED_PROVIDER_STATUS[status];
 }
 
 export const PAYMENTS_STATUS_LABEL: Record<PaymentsStatus, string> = {

@@ -1,9 +1,12 @@
 name: E2E Tests
 
 on:
+  push:
   pull_request:
-    branches:
-      - master
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   e2e:
@@ -103,7 +106,26 @@ jobs:
 
       - name: Run upstream E2E tests
         if: steps.discover.outputs.has_tests == 'true' && github.repository == 'conradkoh/next-convex-starter-app'
-        run: pnpm --filter @workspace/webapp e2e:upstream
+        run: |
+          pnpm --filter @workspace/webapp e2e:upstream:default-off
+
+          backup="$RUNNER_TEMP/featureFlags.ts"
+          cp services/backend/config/featureFlags.ts "$backup"
+          restore_feature_flag() {
+            cp "$backup" services/backend/config/featureFlags.ts
+            pnpm --filter @workspace/backend exec convex deploy --typecheck enable --yes
+          }
+          trap restore_feature_flag EXIT
+
+          sed -i 's/disablePayments: true/disablePayments: false/' services/backend/config/featureFlags.ts
+          pnpm --filter @workspace/backend exec convex deploy --typecheck enable --yes
+          pnpm --filter @workspace/webapp exec playwright test \
+            --config=tests/e2e/playwright.config.ts \
+            tests/e2e/specs/upstream/payments.spec.ts \
+            --grep "switches checkout provider after confirmed save"
+          pnpm --filter @workspace/webapp exec playwright test \
+            --config=tests/e2e/playwright.config.ts \
+            tests/e2e/specs/upstream/payments-320.spec.ts
 
       - name: Run downstream E2E tests
         if: steps.discover.outputs.has_tests == 'true' && github.repository != 'conradkoh/next-convex-starter-app'

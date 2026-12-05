@@ -9,6 +9,8 @@ interface CopyValueRowProps {
   isFailed: boolean;
   onCopy: (value: string) => void;
   copyLabel?: string;
+  buttonText?: string;
+  inputLabel?: string;
   id?: string;
   disabled?: boolean;
 }
@@ -19,6 +21,8 @@ export function CopyValueRow({
   isFailed,
   onCopy,
   copyLabel = 'Copy',
+  buttonText,
+  inputLabel = copyLabel,
   id,
   disabled,
 }: CopyValueRowProps) {
@@ -30,11 +34,17 @@ export function CopyValueRow({
           value={value}
           readOnly
           className="font-mono text-sm"
-          aria-label={copyLabel}
+          aria-label={inputLabel}
         />
-        <Button variant="outline" size="sm" onClick={() => onCopy(value)} disabled={disabled}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onCopy(value)}
+          disabled={disabled}
+          aria-label={isCopied ? `${copyLabel} copied` : copyLabel}
+        >
           {isCopied ? <Check className="mr-1 h-4 w-4" /> : <Copy className="mr-1 h-4 w-4" />}
-          {isCopied ? 'Copied' : copyLabel}
+          {isCopied ? 'Copied' : (buttonText ?? copyLabel)}
         </Button>
       </div>
       {isFailed && (

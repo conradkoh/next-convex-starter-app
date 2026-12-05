@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,38 +6,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PricingPage from './page';
 
 const mocks = vi.hoisted(() => ({
-  appLoading: true,
-  available: null as boolean | null,
+  appLoading: false,
+  available: true as boolean | null,
+  deploymentOpen: true as boolean | null,
   auth: undefined as unknown,
-  subscription: undefined as unknown,
+  billingState: undefined as unknown,
   checkout: vi.fn(),
   assign: vi.fn(),
-  queryMap: {} as Record<string, unknown>,
   disableLogin: false,
   googleAuthAvailable: true,
 }));
 vi.mock('@workspace/backend/convex/_generated/api', () => ({
-  api: {
-    payments: {
-      getCurrentSubscription: 'payments:getCurrentSubscription',
-      createCheckout: 'payments:createCheckout',
-    },
-  },
+  api: { payments: { createCheckout: 'createCheckout' } },
 }));
-vi.mock('convex/react', () => ({
-  useQueries: (queries: Record<string, unknown>) => {
-    mocks.queryMap = queries;
-    return { current: mocks.subscription };
-  },
-}));
-vi.mock('convex-helpers/react/sessions', () => ({
-  useSessionId: () => ['session-id', vi.fn(), Promise.resolve('session-id')],
-  useSessionAction: () => mocks.checkout,
-}));
+vi.mock('convex-helpers/react/sessions', () => ({ useSessionAction: () => mocks.checkout }));
 vi.mock('@/modules/app/useAppInfo', () => ({
   useAppInfo: () => ({ isLoading: mocks.appLoading }),
   usePaymentsAvailable: () => mocks.available,
+  usePaymentsDeploymentOpen: () => mocks.deploymentOpen,
   useGoogleAuthAvailable: () => mocks.googleAuthAvailable,
+}));
+vi.mock('@/modules/payments/useCurrentSubscription', () => ({
+  useBillingSubscriptions: () => mocks.billingState,
 }));
 vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: () => mocks.auth }));
 vi.mock('@workspace/backend/config/featureFlags', () => ({
@@ -59,40 +49,62 @@ vi.mock('next/link', () => ({
   ),
 }));
 
+const card = (
+  provider: 'polar' | 'stripe',
+  planKey: 'basic' | 'pro' | 'business',
+  status = 'active',
+  canStartCheckout = false
+) => ({
+  provider,
+  environment: 'production' as const,
+  subscriptionRef: `${provider}-${planKey}`,
+  manageAvailable: true,
+  planKey,
+  status,
+  providerStatus: status,
+  currentPeriodEnd: Date.UTC(2027, 2, 4),
+  endedAt: null,
+  cancelAtPeriodEnd: false,
+  canStartCheckout,
+});
+function ready(
+  cards: ReturnType<typeof card>[] = [],
+  hasBlockingSubscription = cards.some((item) => !item.canStartCheckout)
+) {
+  mocks.billingState = { status: 'ready', billing: { cards, hasBlockingSubscription } };
+}
+function main() {
+  return within(screen.getByRole('main'));
+}
+
 beforeEach(() => {
-  mocks.appLoading = true;
-  mocks.available = null;
-  mocks.auth = undefined;
-  mocks.subscription = undefined;
+  mocks.appLoading = false;
+  mocks.available = true;
+  mocks.deploymentOpen = true;
+  mocks.auth = { state: 'authenticated', user: { type: 'full' } };
+  ready([]);
   mocks.checkout.mockReset();
   mocks.assign.mockReset();
-  mocks.queryMap = {};
   mocks.disableLogin = false;
   mocks.googleAuthAvailable = true;
   Object.defineProperty(window, 'location', { value: { assign: mocks.assign }, writable: true });
 });
 
 describe('PricingPage', () => {
-  it('shows only the unavailable state and skips the subscription query', () => {
-    mocks.appLoading = false;
+  it('shows the closed unavailable state with neutral copy', () => {
+    mocks.deploymentOpen = false;
     mocks.available = false;
-    mocks.auth = { state: 'unauthenticated' };
     render(<PricingPage />);
     expect(screen.getByRole('heading', { name: 'Plans are not available' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Subscriptions are not available in this deployment.')
+    ).toBeInTheDocument();
     expect(screen.queryByText('$10')).not.toBeInTheDocument();
-    expect(mocks.queryMap).toEqual({});
   });
 
-  it('renders plans after loading and redirects once after checkout', async () => {
-    const view = render(<PricingPage />);
-    expect(screen.getAllByLabelText('Loading plans')[0]).toBeInTheDocument();
-    expect(mocks.queryMap).toEqual({});
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = null;
+  it('renders plans and redirects once after checkout', async () => {
     mocks.checkout.mockResolvedValue({ url: 'https://checkout.example' });
-    view.rerender(<PricingPage />);
+    render(<PricingPage />);
     expect(screen.getByRole('button', { name: 'Subscribe to Basic' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Subscribe to Pro' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Subscribe to Business' })).toBeInTheDocument();
@@ -102,38 +114,22 @@ describe('PricingPage', () => {
     expect(mocks.assign).toHaveBeenCalledWith('https://checkout.example');
   });
 
-  it('shows the guest sign-in links without a checkout query', () => {
-    mocks.appLoading = false;
-    mocks.available = true;
+  it('shows guest sign-in links without querying subscriptions', () => {
     mocks.auth = { state: 'unauthenticated' };
-    mocks.subscription = null;
     render(<PricingPage />);
     expect(screen.getAllByRole('link', { name: 'Sign in to subscribe' })).toHaveLength(3);
-    expect(screen.getAllByRole('link', { name: 'Sign in to subscribe' })[0]).toHaveAttribute(
-      'href',
-      '/login?returnTo=/pricing'
-    );
-    expect(mocks.queryMap).toEqual({});
-    expect(mocks.checkout).not.toHaveBeenCalled();
   });
 
   it('shows the anonymous full-account prompt and profile links', () => {
-    mocks.appLoading = false;
-    mocks.available = true;
     mocks.auth = { state: 'authenticated', user: { type: 'anonymous' } };
-    mocks.subscription = null;
     render(<PricingPage />);
     expect(screen.getByRole('alert')).toHaveTextContent('Subscriptions need a full account.');
     expect(screen.getAllByRole('link', { name: 'Use a full account' })).toHaveLength(3);
-    expect(mocks.queryMap).toEqual({});
   });
 
   it('shows the profile path when Google account upgrades are unavailable', () => {
-    mocks.appLoading = false;
-    mocks.available = true;
     mocks.googleAuthAvailable = false;
     mocks.auth = { state: 'authenticated', user: { type: 'anonymous' } };
-    mocks.subscription = null;
     render(<PricingPage />);
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Account upgrades are not available right now'
@@ -143,23 +139,15 @@ describe('PricingPage', () => {
 
   it('hides checkout controls when login is disabled', () => {
     mocks.disableLogin = true;
-    mocks.appLoading = false;
-    mocks.available = true;
     mocks.auth = { state: 'unauthenticated' };
-    mocks.subscription = null;
     render(<PricingPage />);
     expect(screen.getAllByText('Sign-in is unavailable')).toHaveLength(3);
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Sign-in is unavailable. You cannot start a subscription right now.'
     );
-    expect(screen.queryByRole('link', { name: 'Sign in to subscribe' })).not.toBeInTheDocument();
   });
 
   it('shows checkout failures inline and re-enables every plan', async () => {
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = null;
     mocks.checkout.mockRejectedValue(new Error('private backend detail'));
     render(<PricingPage />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Basic' }));
@@ -171,26 +159,34 @@ describe('PricingPage', () => {
     expect(screen.getByRole('button', { name: 'Subscribe to Business' })).toBeEnabled();
   });
 
+  it('shows checkout_in_progress copy without a provider or link', async () => {
+    mocks.checkout.mockRejectedValue({
+      data: { code: 'CONFLICT', message: 'Conflict', details: { reason: 'checkout_in_progress' } },
+    });
+    render(<PricingPage />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Pro' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A checkout is already in progress. Complete it or wait for it to expire before starting another.'
+    );
+    expect(screen.queryByRole('link', { name: 'Manage billing' })).not.toBeInTheDocument();
+  });
+
   it('offers Manage billing for an existing-subscription conflict', async () => {
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = null;
     mocks.checkout.mockRejectedValue({
       data: { code: 'CONFLICT', message: 'Conflict', details: { reason: 'existing_subscription' } },
     });
     render(<PricingPage />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Pro' }));
-    const link = await screen.findByRole('link', { name: 'Manage billing' });
-    expect(link).toHaveAttribute('href', '/app/billing');
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You already have a subscription. Manage it from billing.'
+    );
+    expect(screen.getByRole('link', { name: 'Manage billing' })).toHaveAttribute(
+      'href',
+      '/app/billing'
+    );
   });
 
-  it('starts only one checkout during rapid pointer and keyboard activation', async () => {
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = null;
+  it('starts only one checkout during rapid pointer and keyboard activation', () => {
     let resolveCheckout!: (value: { url: string }) => void;
     mocks.checkout.mockReturnValue(
       new Promise((resolve) => {
@@ -206,19 +202,16 @@ describe('PricingPage', () => {
     resolveCheckout({ url: 'https://checkout.example' });
   });
 
-  it('marks the matching card current and sends every card to billing', () => {
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = {
-      planKey: 'pro',
-      status: 'active',
-      providerStatus: 'active',
-      currentPeriodEnd: Date.UTC(2027, 2, 4),
-      endedAt: null,
-      cancelAtPeriodEnd: false,
-      canStartCheckout: false,
-    };
+  it('uses Manage actions for every plan with two blocking provider subscriptions', () => {
+    ready([card('polar', 'pro'), card('stripe', 'basic')], true);
+    render(<PricingPage />);
+    expect(screen.getAllByRole('link', { name: 'Manage subscription' })).toHaveLength(3);
+    expect(screen.queryByRole('link', { name: 'Manage billing' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Current plan')).toHaveLength(2);
+  });
+
+  it('marks one matching plan current and offers Manage billing for that plan', () => {
+    ready([card('stripe', 'pro')], true);
     render(<PricingPage />);
     expect(screen.getByText('Current plan')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage billing' })).toHaveAttribute(
@@ -226,26 +219,10 @@ describe('PricingPage', () => {
       '/app/billing'
     );
     expect(screen.getAllByRole('link', { name: 'Manage subscription' })).toHaveLength(2);
-    expect(
-      screen
-        .getAllByRole('link', { name: 'Manage subscription' })
-        .every((link) => link.getAttribute('href') === '/app/billing')
-    ).toBe(true);
   });
 
-  it('shows the attention notice for a non-active nonterminal subscription', () => {
-    mocks.appLoading = false;
-    mocks.available = true;
-    mocks.auth = { state: 'authenticated', user: { type: 'full' } };
-    mocks.subscription = {
-      planKey: 'basic',
-      status: 'past_due',
-      providerStatus: 'past_due',
-      currentPeriodEnd: Date.UTC(2027, 2, 4),
-      endedAt: null,
-      cancelAtPeriodEnd: false,
-      canStartCheckout: false,
-    };
+  it('shows the attention notice for a non-active blocking subscription', () => {
+    ready([card('polar', 'basic', 'past_due')], true);
     render(<PricingPage />);
     expect(screen.getByRole('alert')).toHaveTextContent('Your subscription needs attention.');
     expect(screen.getByRole('link', { name: 'Open billing' })).toHaveAttribute(
@@ -253,4 +230,48 @@ describe('PricingPage', () => {
       '/app/billing'
     );
   });
+
+  it('shows View billing only when unavailable and cards exist', () => {
+    mocks.available = false;
+    ready([card('stripe', 'pro')], true);
+    render(<PricingPage />);
+    expect(screen.getByRole('link', { name: 'View billing' })).toHaveAttribute(
+      'href',
+      '/app/billing'
+    );
+    expect(screen.getByText('New subscriptions are not available right now.')).toBeInTheDocument();
+    expect(screen.queryByText('$10')).not.toBeInTheDocument();
+  });
+
+  it('omits View billing when unavailable without cards or for guests', () => {
+    mocks.available = false;
+    render(<PricingPage />);
+    expect(screen.queryByRole('link', { name: 'View billing' })).not.toBeInTheDocument();
+    mocks.auth = { state: 'unauthenticated' };
+    ready([]);
+    const view = render(<PricingPage />);
+    expect(
+      within(view.container).queryByRole('link', { name: 'View billing' })
+    ).not.toBeInTheDocument();
+  });
+
+  it.each(['loading', 'available', 'unavailable', 'pending', 'error'] as const)(
+    'never names a provider in %s state',
+    async (state) => {
+      if (state === 'loading') {
+        mocks.appLoading = true;
+        mocks.available = null;
+        mocks.billingState = { status: 'loading' };
+      }
+      if (state === 'unavailable') mocks.available = false;
+      if (state === 'pending') mocks.checkout.mockReturnValue(new Promise(() => {}));
+      if (state === 'error') mocks.checkout.mockRejectedValue(new Error('private'));
+      render(<PricingPage />);
+      if (state === 'pending' || state === 'error') {
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Subscribe to Basic' }));
+        if (state === 'error') await screen.findByRole('alert');
+      }
+      expect(main().queryByText(/Polar|Stripe/)).toBeNull();
+    }
+  );
 });

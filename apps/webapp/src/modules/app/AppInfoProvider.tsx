@@ -1,5 +1,6 @@
 'use client';
 
+import type { PaymentProvider } from '@workspace/backend/config/paymentProviders';
 import { api } from '@workspace/backend/convex/_generated/api';
 import type { PaymentsDetails } from '@workspace/backend/modules/payments/config';
 import { useQuery } from 'convex/react';
@@ -19,6 +20,8 @@ export interface AppInfo {
   };
   paymentsAvailable: boolean;
   paymentsDetails: PaymentsDetails;
+  activeProvider?: PaymentProvider | null;
+  providers?: Record<PaymentProvider, { status: 'unconfigured' | 'disabled' | 'enabled' }>;
 }
 
 /**
@@ -49,7 +52,7 @@ export interface AppInfoProviderProps {
  */
 export function AppInfoProvider({ children }: AppInfoProviderProps) {
   // Fetch app info from backend
-  const appInfoQuery = useQuery(api.appinfo.get);
+  const appInfoQuery = useQuery(api.appinfo.get, { includeProviderDetails: true });
 
   /**
    * Memoized context value to prevent unnecessary re-renders.

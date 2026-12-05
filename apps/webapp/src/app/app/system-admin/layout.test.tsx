@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SystemAdminLayout from './layout';
 
 const mocks = vi.hoisted(() => ({ setup: null as boolean | null, pathname: '/app/system-admin' }));
-vi.mock('@/modules/app/useAppInfo', () => ({ usePaymentsSetupEnabled: () => mocks.setup }));
+vi.mock('@/modules/app/useAppInfo', () => ({ usePaymentsDeploymentOpen: () => mocks.setup }));
 vi.mock('@/modules/auth/AuthProvider', () => ({
   useAuthState: () => ({ state: 'authenticated', user: { name: 'Admin' } }),
 }));

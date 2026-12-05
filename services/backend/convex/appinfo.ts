@@ -1,4 +1,7 @@
+import { v } from 'convex/values';
+
 import { query } from './_generated/server';
+import type { PaymentProvider } from '../config/paymentProviders';
 import { getPaymentsAvailability, type PaymentsDetails } from '../modules/payments/config';
 
 export type { PaymentsDetails } from '../modules/payments/config';
@@ -10,6 +13,11 @@ export interface AppInfo {
   googleAuthDetails: GoogleAuthDetails;
   paymentsAvailable: boolean;
   paymentsDetails: PaymentsDetails;
+  activeProvider?: PaymentProvider | null;
+  providers?: {
+    polar: { status: 'unconfigured' | 'disabled' | 'enabled' };
+    stripe: { status: 'unconfigured' | 'disabled' | 'enabled' };
+  };
 }
 
 export interface GoogleAuthDetails {
@@ -31,8 +39,8 @@ interface _GoogleAuthConfig {
  * Provides frontend components with app metadata, Google Auth availability, and payment availability status.
  */
 export const get = query({
-  args: {},
-  handler: async (ctx, _args): Promise<AppInfo> => {
+  args: { includeProviderDetails: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<AppInfo> => {
     const appInfo = await ctx.db.query('appInfo').first();
 
     // Get Google Auth configuration from database
@@ -43,7 +51,7 @@ export const get = query({
 
     // Compute configuration status
     const googleAuthDetails = _computeGoogleAuthDetails(googleAuthConfig);
-    const payments = await getPaymentsAvailability(ctx);
+    const payments = await getPaymentsAvailability(ctx, args.includeProviderDetails ?? false);
 
     return {
       version: appInfo?.latestVersion || '1.0.0',

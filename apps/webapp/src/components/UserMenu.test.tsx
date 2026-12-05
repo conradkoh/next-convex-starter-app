@@ -12,12 +12,12 @@ import { useAuthState } from '@/modules/auth/AuthProvider';
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
   push: vi.fn(),
-  paymentsAvailable: null as boolean | null,
+  deploymentOpen: null as boolean | null,
 }));
 
 vi.mock('@/modules/auth/AuthProvider', () => ({ useAuthState: vi.fn() }));
 vi.mock('@/modules/app/useAppInfo', () => ({
-  usePaymentsAvailable: () => mocks.paymentsAvailable,
+  usePaymentsDeploymentOpen: () => mocks.deploymentOpen,
 }));
 vi.mock('@/modules/pwa-install', () => ({
   usePwaInstall: vi.fn(() => ({
@@ -82,12 +82,12 @@ async function openLogoutDialog(user: ReturnType<typeof userEvent.setup>) {
 
 describe('UserMenu', () => {
   beforeEach(() => {
-    mocks.paymentsAvailable = null;
+    mocks.deploymentOpen = null;
     vi.mocked(useHasPermission).mockReturnValue(false);
   });
 
-  it('shows Billing only when payments are available', async () => {
-    mocks.paymentsAvailable = true;
+  it('shows Billing when the deployment is open even if checkout is unready', async () => {
+    mocks.deploymentOpen = true;
     vi.mocked(useAuthState).mockReturnValue(authenticatedState('Taylor'));
     const user = userEvent.setup();
     render(<UserMenu />);
@@ -96,6 +96,18 @@ describe('UserMenu', () => {
     expect(item.closest('a')).toHaveAttribute('href', '/app/billing');
     expect(item.querySelector('svg')).toBeInTheDocument();
   });
+
+  it.each([false, null])(
+    'hides Billing when deployment-open state is %s',
+    async (deploymentOpen) => {
+      mocks.deploymentOpen = deploymentOpen;
+      vi.mocked(useAuthState).mockReturnValue(authenticatedState('Taylor'));
+      const user = userEvent.setup();
+      render(<UserMenu />);
+      await user.click(screen.getByRole('button', { name: 'Taylor' }));
+      expect(screen.queryByRole('menuitem', { name: 'Billing' })).not.toBeInTheDocument();
+    }
+  );
 
   it('renders nothing when unauthenticated', () => {
     vi.mocked(useAuthState).mockReturnValue({
