@@ -8,10 +8,10 @@ import type { PaymentProvider } from '../config/paymentProviders';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { action, internalMutation, internalQuery, query } from './_generated/server';
-import type { MutationCtx, QueryCtx } from './_generated/server';
+import type { ActionCtx, MutationCtx, QueryCtx } from './_generated/server';
 import { requireAuthUser, requireAuthUserId } from '../modules/auth/session';
 import { appError } from '../modules/errors/appError';
-import { paymentAdapter, type CheckoutInspection } from '../modules/payments/adapter';
+import { paymentAdapter } from '../modules/payments/adapter';
 import {
   claimAttempt,
   getAttempt,
@@ -70,6 +70,125 @@ type Eligible = {
   expected: CheckoutFingerprint;
   selection: { activeProvider: PaymentProvider | null; revision: string | null; explicit: boolean };
 };
+
+type PreparedCheckout =
+  | (Eligible & { kind: 'create'; claimId: Id<'payment_checkoutAttempts'> })
+  | (Eligible & {
+      kind: 'inspect';
+      attemptId: Id<'payment_checkoutAttempts'>;
+      checkoutId: string;
+      expiresAt: number;
+      catalogId: string;
+      resumeAllowed: boolean;
+      inspectionConfig: ActivePaymentsConfig;
+    });
+type ResolvedCheckout =
+  Exclude<PreparedCheckout, { kind: 'inspect' }> | { kind: 'resume'; url: string };
+type CheckoutArgs = { sessionId: Infer<typeof SessionIdArg.sessionId>; planKey: string };
+
+async function claimEligibleAttempt(ctx: MutationCtx, eligible: Eligible) {
+  const claim = await claimAttempt(ctx, {
+    userId: eligible.user._id,
+    scope: scope(eligible.config),
+    planKey: eligible.expected.planKey,
+    catalogId: eligible.expected.catalogId,
+    now: Date.now(),
+  });
+  return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
+}
+
+async function assertCheckoutContext(
+  ctx: MutationCtx,
+  args: Parameters<typeof assertCheckoutEligible>[1] & { expected: CheckoutFingerprint }
+): Promise<Eligible> {
+  const eligible = await assertCheckoutEligible(ctx, args);
+  if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
+  return eligible;
+}
+
+async function inspectExistingCheckout(
+  ctx: ActionCtx,
+  args: CheckoutArgs,
+  prepared: Extract<PreparedCheckout, { kind: 'inspect' }>
+): Promise<ResolvedCheckout> {
+  const inspection = await paymentAdapter(prepared.inspectionConfig.provider)
+    .readCheckout(prepared.inspectionConfig, {
+      checkoutId: prepared.checkoutId,
+      userId: prepared.user._id,
+      catalogId: prepared.catalogId,
+      planKey: prepared.expected.planKey,
+    })
+    .catch(() => {
+      throw checkoutInProgress();
+    });
+  if (inspection.kind === 'open') {
+    if (!prepared.resumeAllowed) throw checkoutInProgress();
+    await ctx.runMutation(internal.payments.verifyResume, {
+      sessionId: args.sessionId,
+      planKey: args.planKey,
+      issuedId: prepared.attemptId,
+      expected: prepared.expected,
+      previousConfigId: prepared.inspectionConfig._id,
+      previousConfigRevision: prepared.inspectionConfig.revision,
+      checkoutId: prepared.checkoutId,
+    });
+    return { kind: 'resume', url: inspection.url };
+  }
+  if (inspection.kind === 'completed') {
+    const ownership = await ctx.runQuery(internal.payments.getCompletedCheckoutOwnership, {
+      sessionId: args.sessionId,
+      attemptId: prepared.attemptId,
+      subscriptionId: inspection.subscriptionId,
+    });
+    if (!ownership.ownedTerminal) throw checkoutInProgress();
+  } else if (inspection.kind !== 'not_payable') {
+    throw checkoutInProgress();
+  }
+  const replacement = await ctx.runMutation(internal.payments.replaceExpiredCheckout, {
+    sessionId: args.sessionId,
+    planKey: args.planKey,
+    issuedId: prepared.attemptId,
+    expected: prepared.expected,
+    previousConfigId: prepared.inspectionConfig._id,
+    previousConfigRevision: prepared.inspectionConfig.revision,
+    checkoutId: prepared.checkoutId,
+  });
+  return { kind: 'create', ...replacement };
+}
+
+async function createHostedCheckout(
+  ctx: ActionCtx,
+  args: CheckoutArgs,
+  prepared: Extract<PreparedCheckout, { kind: 'create' }>
+): Promise<{ url: string }> {
+  const adapter = paymentAdapter(prepared.config.provider);
+  let released = false;
+  try {
+    const hosted = await adapter.createCheckout(prepared.config, {
+      planKey: prepared.expected.planKey,
+      userId: prepared.user._id,
+      email: prepared.expected.email,
+      attemptId: prepared.claimId,
+    });
+    await ctx.runMutation(internal.payments.completeCheckout, {
+      sessionId: args.sessionId,
+      planKey: args.planKey,
+      claimId: prepared.claimId,
+      expected: prepared.expected,
+      hosted: { checkoutId: hosted.checkoutId, expiresAt: hosted.expiresAt },
+    });
+    released = true;
+    return { url: hosted.url };
+  } finally {
+    if (!released)
+      await ctx
+        .runMutation(internal.payments.abandonCheckout, {
+          sessionId: args.sessionId,
+          claimId: prepared.claimId,
+        })
+        .catch(() => undefined);
+  }
+}
 
 async function verifiedIssuedCheckout(
   ctx: MutationCtx,
@@ -271,27 +390,11 @@ export const prepareCheckout = internalMutation({
   handler: async (ctx, args) => {
     const eligible = await assertCheckoutEligible(ctx, args);
     const attempt = await getAttempt(ctx, eligible.user._id);
-    if (!attempt) {
-      const claim = await claimAttempt(ctx, {
-        userId: eligible.user._id,
-        scope: scope(eligible.config),
-        planKey: eligible.expected.planKey,
-        catalogId: eligible.expected.catalogId,
-        now: Date.now(),
-      });
-      return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
-    }
+    if (!attempt) return claimEligibleAttempt(ctx, eligible);
     if (attempt.state.phase === 'creating') {
       if (attempt.state.claimUntil > Date.now()) throw checkoutInProgress();
       await ctx.db.delete('payment_checkoutAttempts', attempt._id);
-      const claim = await claimAttempt(ctx, {
-        userId: eligible.user._id,
-        scope: scope(eligible.config),
-        planKey: eligible.expected.planKey,
-        catalogId: eligible.expected.catalogId,
-        now: Date.now(),
-      });
-      return { kind: 'create' as const, ...eligible, claimId: claim.claimId };
+      return claimEligibleAttempt(ctx, eligible);
     }
     const sameTarget =
       attempt.provider === eligible.config.provider &&
@@ -330,8 +433,7 @@ export const completeCheckout = internalMutation({
     hosted: v.object({ checkoutId: v.string(), expiresAt: v.number() }),
   },
   handler: async (ctx, args): Promise<void> => {
-    const eligible = await assertCheckoutEligible(ctx, args);
-    if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
+    const eligible = await assertCheckoutContext(ctx, args);
     await issueAttempt(ctx, args.claimId, eligible.user._id, args.hosted);
   },
 });
@@ -357,8 +459,7 @@ export const replaceExpiredCheckout = internalMutation({
     checkoutId: v.string(),
   },
   handler: async (ctx, args) => {
-    const eligible = await assertCheckoutEligible(ctx, args);
-    if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
+    const eligible = await assertCheckoutContext(ctx, args);
     const attempt = await verifiedIssuedCheckout(ctx, args);
     if (!attempt) throw checkoutInProgress();
     const claim = await replaceIssued(ctx, args.issuedId, eligible.user._id, {
@@ -383,8 +484,7 @@ export const verifyResume = internalMutation({
     checkoutId: v.string(),
   },
   handler: async (ctx, args) => {
-    const eligible = await assertCheckoutEligible(ctx, args);
-    if (!sameFingerprint(eligible.expected, args.expected)) throw changedDuringRequest();
+    await assertCheckoutContext(ctx, args);
     if (!(await verifiedIssuedCheckout(ctx, args))) throw changedDuringRequest();
     return { ok: true as const };
   },
@@ -438,94 +538,11 @@ export const getPortalContext = internalQuery({
 export const createCheckout = action({
   args: { ...SessionIdArg, planKey: v.string() },
   handler: async (ctx, args): Promise<{ url: string }> => {
-    let prepared = await ctx.runMutation(internal.payments.prepareCheckout, args);
-    if (prepared.kind === 'inspect') {
-      const adapter = paymentAdapter(prepared.inspectionConfig.provider);
-      let inspection: CheckoutInspection;
-      try {
-        inspection = await adapter.readCheckout(prepared.inspectionConfig, {
-          checkoutId: prepared.checkoutId,
-          userId: prepared.user._id,
-          catalogId: prepared.catalogId,
-          planKey: prepared.expected.planKey,
-        });
-      } catch {
-        throw checkoutInProgress();
-      }
-      if (inspection.kind === 'open') {
-        if (!prepared.resumeAllowed) throw checkoutInProgress();
-        await ctx.runMutation(internal.payments.verifyResume, {
-          sessionId: args.sessionId,
-          planKey: args.planKey,
-          issuedId: prepared.attemptId,
-          expected: prepared.expected,
-          previousConfigId: prepared.inspectionConfig._id,
-          previousConfigRevision: prepared.inspectionConfig.revision,
-          checkoutId: prepared.checkoutId,
-        });
-        return { url: inspection.url };
-      }
-      if (inspection.kind === 'not_payable') {
-        prepared = {
-          kind: 'create',
-          ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, {
-            sessionId: args.sessionId,
-            planKey: args.planKey,
-            issuedId: prepared.attemptId,
-            expected: prepared.expected,
-            previousConfigId: prepared.inspectionConfig._id,
-            previousConfigRevision: prepared.inspectionConfig.revision,
-            checkoutId: prepared.checkoutId,
-          })),
-        };
-      } else if (inspection.kind === 'completed') {
-        const ownership = await ctx.runQuery(internal.payments.getCompletedCheckoutOwnership, {
-          sessionId: args.sessionId,
-          attemptId: prepared.attemptId,
-          subscriptionId: inspection.subscriptionId,
-        });
-        if (!ownership.ownedTerminal) throw checkoutInProgress();
-        prepared = {
-          kind: 'create',
-          ...(await ctx.runMutation(internal.payments.replaceExpiredCheckout, {
-            sessionId: args.sessionId,
-            planKey: args.planKey,
-            issuedId: prepared.attemptId,
-            expected: prepared.expected,
-            previousConfigId: prepared.inspectionConfig._id,
-            previousConfigRevision: prepared.inspectionConfig.revision,
-            checkoutId: prepared.checkoutId,
-          })),
-        };
-      } else throw checkoutInProgress();
-    }
-    const adapter = paymentAdapter(prepared.config.provider);
-    let released = false;
-    try {
-      const hosted = await adapter.createCheckout(prepared.config, {
-        planKey: prepared.expected.planKey,
-        userId: prepared.user._id,
-        email: prepared.expected.email,
-        attemptId: prepared.claimId,
-      });
-      await ctx.runMutation(internal.payments.completeCheckout, {
-        sessionId: args.sessionId,
-        planKey: args.planKey,
-        claimId: prepared.claimId,
-        expected: prepared.expected,
-        hosted: { checkoutId: hosted.checkoutId, expiresAt: hosted.expiresAt },
-      });
-      released = true;
-      return { url: hosted.url };
-    } finally {
-      if (!released)
-        await ctx
-          .runMutation(internal.payments.abandonCheckout, {
-            sessionId: args.sessionId,
-            claimId: prepared.claimId,
-          })
-          .catch(() => undefined);
-    }
+    const initial = await ctx.runMutation(internal.payments.prepareCheckout, args);
+    const prepared =
+      initial.kind === 'inspect' ? await inspectExistingCheckout(ctx, args, initial) : initial;
+    if (prepared.kind === 'resume') return { url: prepared.url };
+    return createHostedCheckout(ctx, args, prepared);
   },
 });
 

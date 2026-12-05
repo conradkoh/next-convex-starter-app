@@ -1,8 +1,18 @@
+import type { Infer } from 'convex/values';
+import type { SessionIdArg } from 'convex-helpers/server/sessions';
+
+import { changedProviderScope } from './shared';
 import type { PaymentProvider } from '../../../config/paymentProviders';
 import { appError } from '../../../modules/errors/appError';
-import { resetProviderConfig, toggleProviderEnabled } from '../../../modules/payments/adminConfig';
+import {
+  requirePaymentsAdmin,
+  resetProviderConfig,
+  saveProviderConfig,
+  toggleProviderEnabled,
+} from '../../../modules/payments/adminConfig';
 import type { WriteResult } from '../../../modules/payments/adminConfig';
 import { requireConfigRevision } from '../../../modules/payments/config';
+import type { NormalizedConfig } from '../../../modules/payments/config';
 import type { Doc, Id } from '../../_generated/dataModel';
 import type { MutationCtx } from '../../_generated/server';
 
@@ -14,6 +24,32 @@ export function throwProviderConfigIssue(
   const first = issues[0];
   if (!first) throw new Error(`${normalizer} returned no issue for an invalid configuration`);
   throw appError('INVALID_INPUT', first.message, { field: first.field });
+}
+
+/** Normalize and save one provider form after checking its revision. */
+export async function saveProviderSettings<
+  T extends { sessionId: Infer<typeof SessionIdArg.sessionId>; expectedRevision: string | null },
+>(
+  ctx: MutationCtx,
+  args: T,
+  input: {
+    provider: PaymentProvider;
+    organizationField: 'organizationId' | 'accountId';
+    normalizer: 'normalizeConfig' | 'normalizeStripeConfig';
+    readConfig: (ctx: MutationCtx) => Promise<Doc<'payment_providerConfigs'> | null>;
+    normalize: (
+      args: T,
+      row: Doc<'payment_providerConfigs'> | null
+    ) => { config: NormalizedConfig | null; issues: readonly { field: string; message: string }[] };
+  }
+): Promise<WriteResult> {
+  const user = await requirePaymentsAdmin(ctx, args);
+  const row = await input.readConfig(ctx);
+  requireConfigRevision(row, args.expectedRevision);
+  const { config, issues } = input.normalize(args, row);
+  if (!config) throwProviderConfigIssue(issues, input.normalizer);
+  const changedScope = changedProviderScope(row, config, input.organizationField);
+  return saveProviderConfig(ctx, input.provider, user._id, row, config, changedScope);
 }
 
 /** Save a provider enabled-state change after checking its revision. */
@@ -28,6 +64,22 @@ export async function writeProviderEnabled(
   return toggleProviderEnabled(ctx, provider, row, args.enabled, userId);
 }
 
+/** Check administrator access, then write one provider's enabled state. */
+export async function updateProviderEnabled(
+  ctx: MutationCtx,
+  args: {
+    sessionId: Infer<typeof SessionIdArg.sessionId>;
+    expectedRevision: string | null;
+    enabled: boolean;
+  },
+  provider: PaymentProvider,
+  readConfig: (ctx: MutationCtx) => Promise<Doc<'payment_providerConfigs'> | null>
+): Promise<WriteResult> {
+  const user = await requirePaymentsAdmin(ctx, args);
+  const row = await readConfig(ctx);
+  return writeProviderEnabled(ctx, provider, row, args, user._id);
+}
+
 /** Reset one provider configuration. */
 export function writeProviderReset(
   ctx: MutationCtx,
@@ -36,4 +88,14 @@ export function writeProviderReset(
   userId: Id<'users'>
 ): Promise<WriteResult> {
   return resetProviderConfig(ctx, provider, expectedRevision, userId);
+}
+
+/** Check administrator access, then reset one provider configuration. */
+export async function resetProviderForAdmin(
+  ctx: MutationCtx,
+  args: { sessionId: Infer<typeof SessionIdArg.sessionId>; expectedRevision: string | null },
+  provider: PaymentProvider
+): Promise<WriteResult> {
+  const user = await requirePaymentsAdmin(ctx, args);
+  return writeProviderReset(ctx, provider, args.expectedRevision, user._id);
 }
