@@ -17,7 +17,7 @@ import {
   TONE_TEXT_CLASS,
 } from '@/modules/payments/format';
 import { ProviderConfigForm } from '@/modules/payments/ProviderConfigForm';
-import type { ProviderConfigFormProps } from '@/modules/payments/ProviderConfigForm';
+import type { ProviderConfigFormProps } from '@/modules/payments/providerFormModel';
 
 export function ProviderSection(
   props: ProviderConfigFormProps & {

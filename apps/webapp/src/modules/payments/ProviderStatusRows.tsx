@@ -1,4 +1,4 @@
-import type { ProviderAdminConfig } from './ProviderConfigForm';
+import type { ProviderAdminConfig } from './providerFormModel';
 
 import {
   formatSavedAt,

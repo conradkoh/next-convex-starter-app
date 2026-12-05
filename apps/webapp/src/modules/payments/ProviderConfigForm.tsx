@@ -1,84 +1,28 @@
 'use client';
 
 import type { PaymentPlanKey } from '@workspace/backend/config/paymentPlans';
-import type { api } from '@workspace/backend/convex/_generated/api';
-import type { FunctionReturnType } from 'convex/server';
 import type { ReactNode } from 'react';
 
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { ProviderConfigurationCard } from '@/modules/payments/ProviderConfigurationCard';
 import { ProviderConfirmationDialogs } from '@/modules/payments/ProviderConfirmationDialogs';
 import { ProviderFieldEntry } from '@/modules/payments/ProviderFieldEntry';
-import type { ProviderFieldKey, ProviderFormModel } from '@/modules/payments/providerFormModel';
+import type { Props, ProviderFieldKey } from '@/modules/payments/providerFormModel';
 import { ProviderStatusCard } from '@/modules/payments/ProviderStatusCard';
 import { ProviderStatusRows } from '@/modules/payments/ProviderStatusRows';
-import { useProviderConfigActions } from '@/modules/payments/useProviderConfigActions';
+import {
+  resetProvider,
+  saveConfiguration,
+  testConfiguration,
+  toggleProvider,
+} from '@/modules/payments/useProviderConfigActions';
 import { useProviderConfigFormState } from '@/modules/payments/useProviderConfigFormState';
 
-export type ProviderFormValues =
-  | {
-      provider: 'polar';
-      environment: 'sandbox' | 'production';
-      appOrigin: string;
-      organizationId: string;
-      accessToken?: string;
-      webhookSecret?: string;
-      productIds: Record<PaymentPlanKey, string>;
-    }
-  | {
-      provider: 'stripe';
-      appOrigin: string;
-      accountId: string;
-      secretKey?: string;
-      webhookSecret?: string;
-      priceIds: Record<PaymentPlanKey, string>;
-    };
-export type ProviderAdminConfig =
-  | NonNullable<FunctionReturnType<typeof api.system.payments.polar.getConfig>['config']>
-  | NonNullable<FunctionReturnType<typeof api.system.payments.stripe.getConfig>['config']>;
-type WriteResult = FunctionReturnType<typeof api.system.payments.polar.updateConfig>;
-type TestResult = FunctionReturnType<typeof api.system.payments.polar.testConfig>;
-type Readiness = 'enabled' | 'disabled' | 'unconfigured';
-export type Props = {
-  model: ProviderFormModel;
-  config: ProviderAdminConfig | null;
-  webhookUrl: string | null;
-  readiness: Readiness;
-  isActive: boolean;
-  hasNonterminalSubscriptions: boolean;
-  onSave: (values: ProviderFormValues, expectedRevision: string | null) => Promise<WriteResult>;
-  onTest: (values: ProviderFormValues) => Promise<TestResult>;
-  onToggle: (enabled: boolean, expectedRevision: string | null) => Promise<void>;
-  onReset: (expectedRevision: string | null) => Promise<WriteResult>;
-  onDirtyChange: (dirty: boolean) => void;
-};
-export type ProviderConfigFormProps = Props;
-
-export type Draft = {
-  environment: 'sandbox' | 'production';
-  appOrigin: string;
-  organizationId: string;
-  accountId: string;
-  accessToken: string;
-  secretKey: string;
-  webhookSecret: string;
-  productIds: Record<PaymentPlanKey, string>;
-  priceIds: Record<PaymentPlanKey, string>;
-};
-export type FormResult = {
-  variant: 'default' | 'destructive';
-  title: string;
-  message: string;
-  issues?: string[];
-  conflict?: boolean;
-} | null;
 const planKeys: PaymentPlanKey[] = ['basic', 'pro', 'business'];
 
 export function ProviderConfigForm(props: Props) {
   const { model, onSave, onTest, onToggle, onReset } = props;
   const state = useProviderConfigFormState(props);
-  const { saveConfiguration, testConfiguration, toggleProvider, resetProvider } =
-    useProviderConfigActions();
   const {
     stripe,
     draft,

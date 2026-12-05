@@ -1,4 +1,76 @@
+import type { PaymentPlanKey } from '@workspace/backend/config/paymentPlans';
 import { stripeEnvironmentFromKey } from '@workspace/backend/config/paymentProviders';
+import type { api } from '@workspace/backend/convex/_generated/api';
+import type { FunctionReturnType } from 'convex/server';
+
+export type ProviderFormValues =
+  | {
+      provider: 'polar';
+      environment: 'sandbox' | 'production';
+      appOrigin: string;
+      organizationId: string;
+      accessToken?: string;
+      webhookSecret?: string;
+      productIds: Record<PaymentPlanKey, string>;
+    }
+  | {
+      provider: 'stripe';
+      appOrigin: string;
+      accountId: string;
+      secretKey?: string;
+      webhookSecret?: string;
+      priceIds: Record<PaymentPlanKey, string>;
+    };
+export type ProviderAdminConfig =
+  | NonNullable<FunctionReturnType<typeof api.system.payments.polar.getConfig>['config']>
+  | NonNullable<FunctionReturnType<typeof api.system.payments.stripe.getConfig>['config']>;
+type WriteResult = FunctionReturnType<typeof api.system.payments.polar.updateConfig>;
+type TestResult = FunctionReturnType<typeof api.system.payments.polar.testConfig>;
+type Readiness = 'enabled' | 'disabled' | 'unconfigured';
+export type Props = {
+  model: ProviderFormModel;
+  config: ProviderAdminConfig | null;
+  webhookUrl: string | null;
+  readiness: Readiness;
+  isActive: boolean;
+  hasNonterminalSubscriptions: boolean;
+  onSave: (values: ProviderFormValues, expectedRevision: string | null) => Promise<WriteResult>;
+  onTest: (values: ProviderFormValues) => Promise<TestResult>;
+  onToggle: (enabled: boolean, expectedRevision: string | null) => Promise<void>;
+  onReset: (expectedRevision: string | null) => Promise<WriteResult>;
+  onDirtyChange: (dirty: boolean) => void;
+};
+export type ProviderConfigFormProps = Props;
+export type Draft = {
+  environment: 'sandbox' | 'production';
+  appOrigin: string;
+  organizationId: string;
+  accountId: string;
+  accessToken: string;
+  secretKey: string;
+  webhookSecret: string;
+  productIds: Record<PaymentPlanKey, string>;
+  priceIds: Record<PaymentPlanKey, string>;
+};
+export type FormResult = {
+  variant: 'default' | 'destructive';
+  title: string;
+  message: string;
+  issues?: string[];
+  conflict?: boolean;
+} | null;
+
+export const emptyDraft = (): Draft => ({
+  environment: 'sandbox',
+  appOrigin: '',
+  organizationId: '',
+  accountId: '',
+  accessToken: '',
+  secretKey: '',
+  webhookSecret: '',
+  productIds: { basic: '', pro: '', business: '' },
+  priceIds: { basic: '', pro: '', business: '' },
+});
 
 export type ProviderFieldKey =
   | 'environment'
@@ -57,6 +129,28 @@ type ProviderFormModelBase = {
 export type ProviderFormModel =
   | (ProviderFormModelBase & { provider: 'polar'; fieldOrder: readonly PolarFieldKey[] })
   | (ProviderFormModelBase & { provider: 'stripe'; fieldOrder: readonly StripeFieldKey[] });
+
+export const SECRET_FIELDS = new Set<ProviderFieldKey>([
+  'accessToken',
+  'secretKey',
+  'webhookSecret',
+]);
+export const LOCKED_FIELDS = {
+  polar: ['environment', 'organizationId'],
+  stripe: ['accountId'],
+} as const satisfies Record<'polar' | 'stripe', readonly ProviderFieldKey[]>;
+
+export function labelFor(model: ProviderFormModel, key: ProviderFieldKey): string {
+  const label = model.labels[key];
+  if (!label) throw new Error(`Missing ${model.provider} field label: ${key}`);
+  return label;
+}
+
+export function idFor(model: ProviderFormModel, key: ProviderFieldKey): string {
+  const id = model.fieldIds[key];
+  if (!id) throw new Error(`Missing ${model.provider} field ID: ${key}`);
+  return id;
+}
 
 export const POLAR_FORM_MODEL: ProviderFormModel = {
   provider: 'polar',

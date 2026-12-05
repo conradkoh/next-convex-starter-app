@@ -2,25 +2,19 @@
 
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
-import type { Draft, FormResult, Props, ProviderFormValues } from './ProviderConfigForm';
-import { mapProviderSaveFailure } from './providerFormModel';
-import type { ProviderFieldKey } from './providerFormModel';
+import {
+  emptyDraft,
+  mapProviderSaveFailure,
+  type Draft,
+  type FormResult,
+  type Props,
+  type ProviderFieldKey,
+  type ProviderFormValues,
+} from './providerFormModel';
 
 import { describeError, toClientError } from '@/lib/errors';
 
-const emptyDraft = (): Draft => ({
-  environment: 'sandbox',
-  appOrigin: '',
-  organizationId: '',
-  accountId: '',
-  accessToken: '',
-  secretKey: '',
-  webhookSecret: '',
-  productIds: { basic: '', pro: '', business: '' },
-  priceIds: { basic: '', pro: '', business: '' },
-});
-
-async function toggleProvider(input: {
+export async function toggleProvider(input: {
   enabled: boolean;
   revision: string | null;
   onToggle: Props['onToggle'];
@@ -64,7 +58,7 @@ async function toggleProvider(input: {
   return true;
 }
 
-async function resetProvider(input: {
+export async function resetProvider(input: {
   revision: string | null;
   onReset: Props['onReset'];
   setError: Dispatch<SetStateAction<string | null>>;
@@ -104,7 +98,7 @@ async function resetProvider(input: {
   }
 }
 
-async function saveConfiguration(input: {
+export async function saveConfiguration(input: {
   pending: boolean;
   validate: () => boolean;
   payload: () => ProviderFormValues;
@@ -161,7 +155,7 @@ async function saveConfiguration(input: {
   }
 }
 
-async function testConfiguration(input: {
+export async function testConfiguration(input: {
   pending: boolean;
   validate: () => boolean;
   payload: () => ProviderFormValues;
@@ -191,8 +185,4 @@ async function testConfiguration(input: {
   } finally {
     input.setPending(false);
   }
-}
-
-export function useProviderConfigActions() {
-  return { saveConfiguration, testConfiguration, toggleProvider, resetProvider };
 }

@@ -2,27 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type {
-  Draft,
-  FormResult,
-  ProviderAdminConfig,
-  ProviderConfigFormProps,
-  ProviderFormValues,
-} from './ProviderConfigForm';
-import { stripeModeLine } from './providerFormModel';
-import type { ProviderFieldKey, ProviderFormModel } from './providerFormModel';
-
-const emptyDraft = (): Draft => ({
-  environment: 'sandbox',
-  appOrigin: '',
-  organizationId: '',
-  accountId: '',
-  accessToken: '',
-  secretKey: '',
-  webhookSecret: '',
-  productIds: { basic: '', pro: '', business: '' },
-  priceIds: { basic: '', pro: '', business: '' },
-});
+import {
+  emptyDraft,
+  idFor,
+  labelFor,
+  stripeModeLine,
+  type Draft,
+  type FormResult,
+  type ProviderAdminConfig,
+  type ProviderConfigFormProps,
+  type ProviderFieldKey,
+  type ProviderFormModel,
+  type ProviderFormValues,
+} from './providerFormModel';
 
 function isPlanField(key: ProviderFieldKey): key is 'basic' | 'pro' | 'business' {
   return key === 'basic' || key === 'pro' || key === 'business';
@@ -190,14 +182,14 @@ function validateProviderFields(input: {
       input.mode.text,
       input.currentValue(key),
       input.savedSecretFor(key),
-      input.model.labels[key] ?? key
+      labelFor(input.model, key)
     );
     if (message) errors[key] = message;
   }
   input.setFieldErrors(errors);
   const first = input.model.fieldOrder.find((key) => errors[key]);
   if (!first) return true;
-  if (first === 'environment') document.getElementById(input.model.fieldIds[first] ?? '')?.focus();
+  if (first === 'environment') document.getElementById(idFor(input.model, first))?.focus();
   else input.refs.current[first]?.focus();
   return false;
 }
@@ -307,9 +299,7 @@ export function useProviderConfigFormState(
     switchRef,
     resetRef,
     revision,
-    polarConfig,
     stripeConfig,
-    savedWebhook,
     mode,
     currentValue,
     savedSecretFor,

@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAppInfo } from '@/modules/app/useAppInfo';
 import { ActiveProviderCard } from '@/modules/payments/ActiveProviderCard';
 import type { ProviderReadiness } from '@/modules/payments/ActiveProviderCard';
-import type { ProviderFormValues } from '@/modules/payments/ProviderConfigForm';
+import type { ProviderFormValues } from '@/modules/payments/providerFormModel';
 import { POLAR_FORM_MODEL, STRIPE_FORM_MODEL } from '@/modules/payments/providerFormModel';
 import { ProviderSection, ProviderSectionNav } from '@/modules/payments/ProviderSection';
 
