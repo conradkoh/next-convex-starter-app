@@ -18,6 +18,22 @@ This record covers the upgrade to `next` 16.5.3 and `convex` 1.52.0. These were 
 
 `next`, `@next/mdx`, `eslint-config-next` and `convex` use exact versions in each manifest. `convex-helpers` keeps the declared range `^0.1.120`, and the lockfile resolves 0.1.140. `convex-test` raises the declared range to `^0.0.76`, because `^0.0.54` accepts only 0.0.54.
 
+### Transitive Changes in the Lockfile
+
+`pnpm-lock.yaml` also moves the packages that `next` 16.5.3 and `convex` 1.52.0 pin. Each change follows from the upgrade.
+
+| Package                                            | Previous | New     | Cause                                |
+| -------------------------------------------------- | -------- | ------- | ------------------------------------ |
+| `sharp` and its `@img/sharp-*` binaries            | 0.35.3   | 0.35.6  | `next` optional dependency `^0.35.6` |
+| `@img/sharp-libvips-*`                             | 1.3.2    | 1.3.5   | `sharp` 0.35.6 dependency            |
+| `@swc/helpers`                                     | 0.5.15   | 0.5.24  | `next` 16.5.3 dependency             |
+| `@next/safe-image-optimization`                    | none     | 0.0.5   | New `next` 16.5.3 dependency         |
+| `semver`                                           | none     | 7.8.6   | `sharp` 0.35.6 dependency            |
+| `ws`                                               | none     | 8.23.1  | New `convex` 1.52.0 dependency       |
+| `@emnapi/runtime@1.9.1`, `@tybys/wasm-util@0.10.1` | present  | removed | `sharp` 0.35.6 dependency removed    |
+
+No other package version changes. `@next/env`, `@next/eslint-plugin-next` and `@next/swc-*` follow the Next.js family version. `@tybys/wasm-util@0.10.3` stays for an unrelated consumer.
+
 ## Dependency Policy and Eligibility
 
 `pnpm-workspace.yaml` keeps `minimumReleaseAge: 1440` and `minimumReleaseAgeStrict: true`. No `minimumReleaseAgeExclude` entry was added.
@@ -72,7 +88,17 @@ Companion packages:
 
 ## Generated Convex Bindings
 
-`services/backend/convex/_generated/` needs no change. The 1.52.0 codegen templates add output only for `v.function()` validators and for the `convex/README.md` template. This repository uses neither.
+`services/backend/convex/_generated/` needs no change. Compare `node_modules/convex/dist/esm/cli/codegen_templates/` of `convex` 1.45.0 with 1.52.0:
+
+| Template                     | Change                                           | Effect here                                       |
+| ---------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| `validator_helpers.js`       | Adds output for `v.function()` validators        | No `v.function()` validator exists                |
+| `component_api.js`           | Fixes child component import paths               | No local component directory exists               |
+| `agentDocsPointer.js`        | New: the `convex-agent-rules` docs pointer block | Written by hand; see the next section             |
+| `agentsmd.js`, `claudemd.js` | Reword the `convex-ai-start` block               | Only `npx convex ai-files install` writes it      |
+| `readme.js`                  | Adds the AI-agent paragraph                      | Codegen skips it when the functions folder exists |
+
+`api.js`, `server.js`, `dataModel.js`, `common.js` and `tsconfig.js` are unchanged. Therefore `services/backend/convex/_generated/` keeps its current content. `services/backend/convex/README.md` keeps its current content too, because `doInitConvexFolder` writes the Readme template only when the functions folder is new.
 
 The `convex codegen` command needs a configured Convex deployment. This workspace has no deployment, so `pnpm codegen` reports `No CONVEX_DEPLOYMENT set`. Run `pnpm codegen` (or the pre-commit hook) after you configure a deployment, and commit any diff.
 
