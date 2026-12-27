@@ -87,7 +87,7 @@ const SKIPPED_WARNING =
 
 /** Single warning line printed when the Compose teardown fails. */
 function teardownFailureWarning(exitCode: number): string {
-  return `⚠️  Convex codegen cleanup failed with exit code ${exitCode}. Run docker compose down --volumes --remove-orphans --rmi local to remove leftover Compose resources.`;
+  return `⚠️  Convex codegen cleanup failed with exit code ${exitCode}. Run ${CONTAINER_TEARDOWN_COMMAND.join(' ')} to remove leftover Compose resources.`;
 }
 
 /** Selected entry path from the command line. */

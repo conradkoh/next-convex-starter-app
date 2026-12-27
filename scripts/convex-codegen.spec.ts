@@ -198,6 +198,17 @@ describe('runCodegen', () => {
     expect(warnings).toEqual([EXPECTED_TEARDOWN_WARNING]);
   });
 
+  it('reports the teardown exit code in the cleanup warning', async () => {
+    const { deps, warnings } = fakeDeps({
+      teardownContainer: async () => 3,
+    });
+
+    expect(await runCodegen(deps)).toBe(0);
+    expect(warnings).toEqual([
+      '⚠️  Convex codegen cleanup failed with exit code 3. Run docker compose down --volumes --remove-orphans --rmi local to remove leftover Compose resources.',
+    ]);
+  });
+
   it('runs only the host path when Docker is unreachable with a selection', async () => {
     const { deps, calls, warnings } = fakeDeps({
       env: { CONVEX_DEPLOYMENT: 'local:local-acme-demo' },
