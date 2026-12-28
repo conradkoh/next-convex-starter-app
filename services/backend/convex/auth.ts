@@ -11,6 +11,7 @@ import { getResolvedPermissionsForUser } from '../application/auth/resolve';
 import { getAccessLevel } from '../modules/auth/accessControl';
 import { generateLoginCode, getCodeExpirationTime, isCodeExpired } from '../modules/auth/codeUtils';
 import type { AuthState } from '../modules/auth/types/AuthState';
+import type { VerifyLoginCodeResult } from '../modules/auth/types/VerifyLoginCodeResult';
 import { appError } from '../modules/errors/appError';
 
 /**
@@ -327,7 +328,7 @@ export const verifyLoginCode = mutation({
     code: v.string(),
     ...SessionIdArg,
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<VerifyLoginCodeResult> => {
     // Check if login is disabled
     if (featureFlags.disableLogin) {
       return {
