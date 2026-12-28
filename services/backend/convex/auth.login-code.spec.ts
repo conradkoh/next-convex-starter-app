@@ -53,25 +53,37 @@ function newSessionId(label: string): SessionId {
 }
 
 async function verify(code: string, label: string) {
-  return await t.mutation(api.auth.verifyLoginCode, {
-    sessionId: newSessionId(label),
+  const sessionId = newSessionId(label);
+  const result = await t.mutation(api.auth.verifyLoginCode, {
+    sessionId,
     code,
   });
+  return { result, sessionId };
 }
 
 async function readThrottleRows(): Promise<Doc<'loginCodeThrottle'>[]> {
   return await t.run(async (ctx) => await ctx.db.query('loginCodeThrottle').collect());
 }
 
+async function readSessionsFor(sessionId: SessionId): Promise<Doc<'sessions'>[]> {
+  return await t.run(
+    async (ctx) =>
+      await ctx.db
+        .query('sessions')
+        .withIndex('by_sessionId', (q) => q.eq('sessionId', sessionId))
+        .collect()
+  );
+}
+
 test('failed attempts from different sessions share one throttle and block a valid code', async () => {
   await seedCode();
 
   for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
-    const result = await verify(WRONG_CODE, `fail-${i}`);
+    const { result } = await verify(WRONG_CODE, `fail-${i}`);
     expect(result).toMatchObject({ success: false, reason: 'invalid_code' });
   }
 
-  const limited = await verify(WRONG_CODE, 'limited');
+  const { result: limited } = await verify(WRONG_CODE, 'limited');
   expect(limited).toMatchObject({ success: false, reason: 'rate_limited' });
   if (!('retryAfter' in limited)) {
     throw new Error('Expected retryAfter on the rate_limited result');
@@ -83,8 +95,14 @@ test('failed attempts from different sessions share one throttle and block a val
     `Too many failed attempts. Please try again in ${limited.retryAfter} seconds.`
   );
 
-  const validBlocked = await verify(CODE, 'valid-blocked');
+  const { result: validBlocked, sessionId: blockedSessionId } = await verify(CODE, 'valid-blocked');
   expect(validBlocked).toMatchObject({ success: false, reason: 'rate_limited' });
+
+  // A blocked caller is not logged in: the valid code stays and no session binds the caller.
+  const remainingCodes = await t.run(async (ctx) => await ctx.db.query('loginCodes').collect());
+  expect(remainingCodes.map((row) => row.code)).toEqual([CODE]);
+  const blockedSessions = await readSessionsFor(blockedSessionId);
+  expect(blockedSessions).toEqual([]);
 
   const attemptRows = await t.run(async (ctx) => await ctx.db.query('loginAttempts').collect());
   expect(attemptRows).toHaveLength(0);
@@ -94,20 +112,22 @@ test('a successful verification does not reset the shared failure budget', async
   await seedCode();
 
   for (let i = 0; i < 3; i++) {
-    expect(await verify(WRONG_CODE, `before-${i}`)).toMatchObject({
+    const { result } = await verify(WRONG_CODE, `before-${i}`);
+    expect(result).toMatchObject({
       success: false,
       reason: 'invalid_code',
     });
   }
-  expect((await verify(CODE, 'success')).success).toBe(true);
+  expect((await verify(CODE, 'success')).result.success).toBe(true);
 
   for (let i = 0; i < MAX_FAILED_ATTEMPTS - 3; i++) {
-    expect(await verify(WRONG_CODE, `after-${i}`)).toMatchObject({
+    const { result } = await verify(WRONG_CODE, `after-${i}`);
+    expect(result).toMatchObject({
       success: false,
       reason: 'invalid_code',
     });
   }
-  expect(await verify(WRONG_CODE, 'limited')).toMatchObject({
+  expect((await verify(WRONG_CODE, 'limited')).result).toMatchObject({
     success: false,
     reason: 'rate_limited',
   });
@@ -127,10 +147,10 @@ test('the window resets after 60 seconds and a new failure starts a new window',
     });
   });
 
-  const afterWindow = await verify(CODE, 'after-window');
+  const { result: afterWindow } = await verify(CODE, 'after-window');
   expect(afterWindow.success).toBe(true);
 
-  const reset = await verify(WRONG_CODE, 'reset');
+  const { result: reset } = await verify(WRONG_CODE, 'reset');
   expect(reset).toMatchObject({ success: false, reason: 'invalid_code' });
 
   const rowsAfterReset = await readThrottleRows();
@@ -164,7 +184,7 @@ test('invite loginAttempts rows neither block nor change during login code verif
 test('an expired code is rejected and counts as a failed attempt', async () => {
   await seedCode({ expiresAt: Date.now() - 1_000 });
 
-  const result = await verify(CODE, 'expired');
+  const { result } = await verify(CODE, 'expired');
   expect(result).toMatchObject({ success: false, reason: 'code_expired' });
 
   const rows = await readThrottleRows();
@@ -176,8 +196,8 @@ test('an expired code is rejected and counts as a failed attempt', async () => {
 
 test('a valid code authenticates once', async () => {
   await seedCode();
-  expect((await verify(CODE, 'first')).success).toBe(true);
-  expect(await verify(CODE, 'second')).toMatchObject({
+  expect((await verify(CODE, 'first')).result.success).toBe(true);
+  expect((await verify(CODE, 'second')).result).toMatchObject({
     success: false,
     reason: 'invalid_code',
   });
