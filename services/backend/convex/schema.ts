@@ -217,8 +217,20 @@ export default defineSchema({
   }).index('by_code', ['code']),
 
   /**
-   * Rate limiting for login attempts to prevent brute force attacks.
-   * Tracks failed login attempts per session with automatic lockout.
+   * Deployment-wide failed-attempt throttle for auth.verifyLoginCode.
+   * The login-with-code request has no user identifier and sessionId is
+   * client-chosen, so one server-owned row bounds failed attempts for all callers.
+   * The row is reused; the window resets on the next failure after it expires.
+   */
+  loginCodeThrottle: defineTable({
+    key: v.string(), // Constant throttle key (single row)
+    windowStartedAt: v.number(), // Start of the current 60-second window
+    failedCount: v.number(), // Failed verifications in the current window
+  }).index('by_key', ['key']),
+
+  /**
+   * Rate limiting for invite code validation (admin/invites.ts).
+   * Keyed by the caller-supplied sessionId.
    */
   loginAttempts: defineTable({
     sessionId: v.string(), // The session making the attempt

@@ -311,14 +311,16 @@ export const createLoginCode = mutation({
   },
 });
 
-// Rate limiting constants for brute force protection
-const MAX_LOGIN_ATTEMPTS = 5; // Maximum failed attempts before lockout
-const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
-const ATTEMPT_WINDOW_MS = 5 * 60 * 1000; // 5 minute window for counting attempts
+// Deployment-wide throttle for login code verification.
+// The request has no user identifier, and sessionId is client-chosen, so one
+// server-owned row bounds failed attempts for every caller.
+const LOGIN_CODE_THROTTLE_KEY = 'auth.verifyLoginCode';
+const MAX_FAILED_VERIFY_ATTEMPTS = 10;
+const VERIFY_ATTEMPT_WINDOW_MS = 60 * 1000;
 
 /**
  * Verifies and consumes a login code to authenticate a session.
- * Includes rate limiting to prevent brute force attacks.
+ * Includes a deployment-wide throttle to prevent brute force attacks.
  */
 export const verifyLoginCode = mutation({
   args: {
@@ -337,15 +339,20 @@ export const verifyLoginCode = mutation({
 
     const now = Date.now();
 
-    // Check for rate limiting
-    const attemptRecord = await ctx.db
-      .query('loginAttempts')
-      .withIndex('by_sessionId', (q) => q.eq('sessionId', args.sessionId))
+    // Check the deployment-wide throttle
+    const throttle = await ctx.db
+      .query('loginCodeThrottle')
+      .withIndex('by_key', (q) => q.eq('key', LOGIN_CODE_THROTTLE_KEY))
       .first();
 
-    // Check if currently locked out
-    if (attemptRecord?.lockedUntil && attemptRecord.lockedUntil > now) {
-      const remainingSeconds = Math.ceil((attemptRecord.lockedUntil - now) / 1000);
+    if (
+      throttle &&
+      throttle.failedCount >= MAX_FAILED_VERIFY_ATTEMPTS &&
+      now < throttle.windowStartedAt + VERIFY_ATTEMPT_WINDOW_MS
+    ) {
+      const remainingSeconds = Math.ceil(
+        (throttle.windowStartedAt + VERIFY_ATTEMPT_WINDOW_MS - now) / 1000
+      );
       return {
         success: false,
         reason: 'rate_limited',
@@ -365,25 +372,24 @@ export const verifyLoginCode = mutation({
 
     // Helper function to record a failed attempt
     const recordFailedAttempt = async () => {
-      if (attemptRecord) {
-        // Check if we should reset the counter (window expired)
-        const windowExpired = now - attemptRecord.lastAttemptAt > ATTEMPT_WINDOW_MS;
-        const newCount = windowExpired ? 1 : attemptRecord.attemptCount + 1;
-        const shouldLock = newCount >= MAX_LOGIN_ATTEMPTS;
-
-        await ctx.db.patch('loginAttempts', attemptRecord._id, {
-          attemptCount: newCount,
-          lastAttemptAt: now,
-          lockedUntil: shouldLock ? now + LOCKOUT_DURATION_MS : undefined,
+      if (!throttle) {
+        await ctx.db.insert('loginCodeThrottle', {
+          key: LOGIN_CODE_THROTTLE_KEY,
+          windowStartedAt: now,
+          failedCount: 1,
         });
-      } else {
-        // Create new attempt record
-        await ctx.db.insert('loginAttempts', {
-          sessionId: args.sessionId,
-          attemptCount: 1,
-          lastAttemptAt: now,
-        });
+        return;
       }
+      if (now - throttle.windowStartedAt >= VERIFY_ATTEMPT_WINDOW_MS) {
+        await ctx.db.patch('loginCodeThrottle', throttle._id, {
+          windowStartedAt: now,
+          failedCount: 1,
+        });
+        return;
+      }
+      await ctx.db.patch('loginCodeThrottle', throttle._id, {
+        failedCount: throttle.failedCount + 1,
+      });
     };
 
     if (!loginCode) {
@@ -420,11 +426,6 @@ export const verifyLoginCode = mutation({
 
     // Delete the code once used
     await ctx.db.delete('loginCodes', loginCode._id);
-
-    // Clear rate limiting on successful login
-    if (attemptRecord) {
-      await ctx.db.delete('loginAttempts', attemptRecord._id);
-    }
 
     // Check if the session exists
     const existingSession = await ctx.db
