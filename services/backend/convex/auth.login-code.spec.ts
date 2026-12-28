@@ -136,7 +136,8 @@ test('a successful verification does not reset the shared failure budget', async
 test('the window resets after 60 seconds and a new failure starts a new window', async () => {
   await seedCode();
   for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
-    await verify(WRONG_CODE, `fill-${i}`);
+    const { result } = await verify(WRONG_CODE, `fill-${i}`);
+    expect(result).toMatchObject({ success: false, reason: 'invalid_code' });
   }
   const staleWindowStartedAt = Date.now() - WINDOW_MS - 1_000;
   const rows = await readThrottleRows();
