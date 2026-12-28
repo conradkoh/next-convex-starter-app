@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { t } from '../test.setup';
 import { api } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
+import * as authModule from './auth';
 
 const CODE = 'ABCD2345';
 const WRONG_CODE = 'WXYZ6789';
@@ -153,4 +154,9 @@ test('a valid code authenticates once', async () => {
     success: false,
     reason: 'invalid_code',
   });
+});
+
+test('checkCodeValidity is not exported', () => {
+  expect('checkCodeValidity' in authModule).toBe(false);
+  expect('verifyLoginCode' in authModule).toBe(true);
 });

@@ -459,43 +459,6 @@ export const verifyLoginCode = mutation({
 });
 
 /**
- * Checks if a login code is still valid (exists and not expired).
- */
-export const checkCodeValidity = query({
-  args: {
-    code: v.string(),
-  },
-  handler: async (ctx, args) => {
-    // Check if login is disabled
-    if (featureFlags.disableLogin) {
-      return false;
-    }
-
-    // Clean up the code (removing dashes if any)
-    const cleanCode = args.code.replace(/-/g, '').toUpperCase();
-
-    // Find the login code
-    const loginCode = await ctx.db
-      .query('loginCodes')
-      .withIndex('by_code', (q) => q.eq('code', cleanCode))
-      .first();
-
-    // If the code doesn't exist, it's not valid
-    if (!loginCode) {
-      return false;
-    }
-
-    // Check if the code is expired
-    if (isCodeExpired(loginCode.expiresAt)) {
-      return false;
-    }
-
-    // The code exists and is not expired, so it's valid
-    return true;
-  },
-});
-
-/**
  * Gets or creates a recovery code for the current authenticated user.
  */
 export const getOrCreateRecoveryCode = action({
