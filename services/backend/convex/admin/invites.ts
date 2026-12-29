@@ -10,7 +10,7 @@ import { appError } from '../../modules/errors/appError';
 import type { Doc, Id } from '../_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from '../_generated/server';
 
-// Rate limit constants — match auth.ts verifyLoginCode
+// Rate limit constants for invite code validation
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
