@@ -11,8 +11,9 @@
  * 3. Neither available: print one warning line and exit 0 so the commit continues.
  *
  * The `--staged` entry is the pre-commit gate. It skips when no staged file changes a
- * codegen input. Inside the container Docker is unavailable and the entrypoint exports the
- * self-hosted selection, so the container takes the host path and starts no second container.
+ * codegen input. The `--strict` entry is the CI gate; it fails when codegen cannot run.
+ * Inside the container Docker is unavailable and the entrypoint exports the self-hosted
+ * selection, so the container takes the host path and starts no second container.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
@@ -102,12 +103,13 @@ export function resolveCodegenMode(input: {
   return hasDeploymentSelection(input.env) ? 'host' : 'skip';
 }
 
-export type CodegenEntry = 'host' | 'staged' | 'dispatch';
+export type CodegenEntry = 'host' | 'staged' | 'strict' | 'dispatch';
 
-/** Select the entry path from the command line. `--host` wins over `--staged`. */
+/** Select the entry path from the command line. `--host` wins over `--staged`; `--staged` wins over `--strict`. */
 export function resolveCodegenEntry(argv: readonly string[]): CodegenEntry {
   if (argv.includes('--host')) return 'host';
   if (argv.includes('--staged')) return 'staged';
+  if (argv.includes('--strict')) return 'strict';
   return 'dispatch';
 }
 
@@ -176,6 +178,8 @@ export type CodegenDeps = {
 export type RunCodegenOptions = {
   timeouts: CodegenTimeouts;
   onTimeout: 'skip' | 'fail';
+  /** What the skip branch returns. Explicit runs skip with 0; `--strict` returns 1. */
+  onSkip?: 'skip' | 'fail';
 };
 
 /** Single warning line printed when neither Docker nor a deployment selection is available. */
@@ -251,7 +255,7 @@ export async function runCodegen(deps: CodegenDeps, options: RunCodegenOptions):
   if (mode === 'container') return runContainerMode(deps, options.timeouts, options.onTimeout);
   if (mode === 'host') return runHostMode(deps, options.timeouts, options.onTimeout);
   deps.warn(SKIPPED_WARNING);
-  return 0;
+  return options.onSkip === 'fail' ? 1 : 0;
 }
 
 /**
@@ -548,6 +552,13 @@ async function main(): Promise<number> {
   const entry = resolveCodegenEntry(process.argv);
   if (entry === 'host') return runHostCodegen(defaultDeps());
   if (entry === 'staged') return runStagedCodegen(defaultDeps());
+  if (entry === 'strict') {
+    return runCodegen(defaultDeps(), {
+      timeouts: EXPLICIT_TIMEOUTS,
+      onTimeout: 'fail',
+      onSkip: 'fail',
+    });
+  }
   return runCodegen(defaultDeps(), { timeouts: EXPLICIT_TIMEOUTS, onTimeout: 'fail' });
 }
 

@@ -86,6 +86,19 @@ describe('resolveCodegenEntry', () => {
       'host'
     );
   });
+
+  it('runs the strict gate when --strict is passed', () => {
+    expect(resolveCodegenEntry(['bun', 'scripts/convex-codegen.ts', '--strict'])).toBe('strict');
+  });
+
+  it('prefers --host and --staged over --strict', () => {
+    expect(
+      resolveCodegenEntry(['bun', 'scripts/convex-codegen.ts', '--staged', '--strict', '--host'])
+    ).toBe('host');
+    expect(resolveCodegenEntry(['bun', 'scripts/convex-codegen.ts', '--staged', '--strict'])).toBe(
+      'staged'
+    );
+  });
 });
 
 describe('resolveCodegenMode', () => {
@@ -600,6 +613,22 @@ describe('runCodegen', () => {
     const { deps, calls, warnings } = fakeDeps({ probeDockerResult: false });
 
     expect(await runCodegen(deps, HOOK_OPTIONS)).toBe(0);
+    expect(calls).toEqual(['probe']);
+    expect(warnings).toEqual([EXPECTED_SKIP_WARNING]);
+  });
+
+  it('exits 1 with the skip warning when onSkip is fail', async () => {
+    const { deps, calls, warnings } = fakeDeps({ probeDockerResult: false });
+
+    expect(await runCodegen(deps, { ...EXPLICIT_OPTIONS, onSkip: 'fail' })).toBe(1);
+    expect(calls).toEqual(['probe']);
+    expect(warnings).toEqual([EXPECTED_SKIP_WARNING]);
+  });
+
+  it('exits 0 with the skip warning when onSkip is skip', async () => {
+    const { deps, calls, warnings } = fakeDeps({ probeDockerResult: false });
+
+    expect(await runCodegen(deps, { ...EXPLICIT_OPTIONS, onSkip: 'skip' })).toBe(0);
     expect(calls).toEqual(['probe']);
     expect(warnings).toEqual([EXPECTED_SKIP_WARNING]);
   });

@@ -34,7 +34,7 @@ jobs:
 
       - name: Check Convex codegen is current
         run: |
-          bun scripts/convex-codegen.ts
+          bun scripts/convex-codegen.ts --strict
           if [ -n "$(git status --porcelain -- services/backend/convex/_generated)" ]; then
             git status --short -- services/backend/convex/_generated
             git --no-pager diff -- services/backend/convex/_generated

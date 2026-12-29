@@ -68,4 +68,10 @@ describe('docker codegen recipe', () => {
     expect(dockerignore).toContain('services/backend/convex/_generated');
     expect(dockerignore).toContain('**/.convex');
   });
+
+  it('runs the CI staleness gate in strict mode', () => {
+    const ci = readText('.github/workflows/ci.yml');
+
+    expect(ci).toContain('bun scripts/convex-codegen.ts --strict');
+  });
 });

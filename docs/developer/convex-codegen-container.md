@@ -114,7 +114,9 @@ The container path leaves no new dangling image. Leftover images can remain from
 
 ## CI staleness check
 
-The `tests` job in `.github/workflows/ci.yml` runs `bun scripts/convex-codegen.ts`. It then compares `services/backend/convex/_generated` with the committed files. When the check finds a difference, the job fails and prints the diff.
+The `tests` job in `.github/workflows/ci.yml` runs `bun scripts/convex-codegen.ts --strict`. It then compares `services/backend/convex/_generated` with the committed files. When the check finds a difference, the job fails and prints the diff.
+
+`--strict` uses the explicit budget, exits 124 on timeout, and exits 1 when codegen cannot run. A skip result (Docker is unreachable and no deployment selection exists) prints the skip warning line and fails the step. Dispatch without `--strict` still exits 0 on skip.
 
 A skipped hook run can commit stale bindings. To repair them locally, run `pnpm codegen` and commit the result.
 
