@@ -40,7 +40,9 @@ Each container run owns one Compose project named `convex-codegen-<8 hex chars>`
 
 The codegen image has the tag `next-convex-codegen:<12 hex chars>`. The tag comes from the absolute checkout path, so each checkout keeps its own cache and never retags the image of another checkout. Teardown keeps the image.
 
-`docker/codegen.Dockerfile` copies the workspace manifests first and runs `pnpm install` in a separate layer. It copies the runtime source after the install layer. The automatic path always passes `--build`. A warm run reuses the cached install layer and copies only the source layer. A change outside the copied files keeps the image ID unchanged.
+`docker/codegen.Dockerfile` copies the workspace manifests first and runs `pnpm install` in a separate layer. It copies the runtime source after the install layer. The automatic path always passes `--build`. A warm run reuses the cached install layer and copies only the source layer. A change outside the copied files keeps every image layer identical.
+
+Docker Compose records the Compose project name in the image configuration of each build. Each run uses a new project name, so the image ID changes on each run and the previous image configuration becomes a dangling image. The image layers and the `next-convex-codegen:<checkout-key>` tag stay the same.
 
 A first run on a new checkout builds the install layer from scratch. This cold build can take longer than the hook budget. Run `pnpm codegen` once after you clone or after the lockfile changes.
 
@@ -105,6 +107,8 @@ docker compose -p <project> down --volumes --remove-orphans
 `--volumes` removes the project `convex-data` volume. The next run generates a new instance secret and admin key.
 
 To remove the cached codegen image for one checkout, run `docker image rm next-convex-codegen:<checkout-key>`.
+
+Each run leaves one dangling image configuration that shares all layers with the tagged image. To remove all dangling images on the machine, run `docker image prune`.
 
 ## CI staleness check
 
