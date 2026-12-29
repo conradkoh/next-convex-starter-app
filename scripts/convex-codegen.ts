@@ -212,7 +212,7 @@ async function runContainerMode(
     timeoutMs: timeouts.teardownMs,
     killGraceMs: timeouts.killGraceMs,
   });
-  if (teardown.exitCode !== 0) deps.warn(teardownFailureWarning(projectName, teardown));
+  if (isFailedStep(teardown)) deps.warn(teardownFailureWarning(projectName, teardown));
   if (!result.timedOut) return result.exitCode;
   deps.warn(containerTimeoutWarning(timeouts.containerMs));
   return timeoutExitCode(onTimeout);
@@ -383,23 +383,28 @@ export async function readStagedCodegenInputs(cwd: string): Promise<string[] | n
   return result.stdout.split('\0').filter(Boolean);
 }
 
-function shouldPrintOutput(result: BoundedCommandResult): boolean {
-  return result.timedOut || result.exitCode !== 0;
+function isFailedStep(outcome: CommandOutcome): boolean {
+  return outcome.timedOut || outcome.exitCode !== 0;
 }
 
 /** Print captured output when a step fails or times out, as the quiet-on-success rule requires. */
 function printCapturedOutput(result: BoundedCommandResult): void {
-  if (!shouldPrintOutput(result)) return;
+  if (!isFailedStep(result)) return;
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
 }
 
-type TeardownBudget = { deadline: number; killGraceMs: number };
-
-function isFailedStep(result: BoundedCommandResult): boolean {
-  if (result.timedOut) return true;
-  return result.exitCode !== 0;
+/** Run one command and print its output when it fails or times out. */
+async function runReportedCommand(input: BoundedCommandInput): Promise<CommandOutcome> {
+  const result = await runBoundedCommand(input);
+  printCapturedOutput(result);
+  return { exitCode: result.exitCode, timedOut: result.timedOut };
 }
+
+/** Runs one bounded external command. Tests pass a fake to observe the teardown sequence. */
+export type CommandRunner = (input: BoundedCommandInput) => Promise<BoundedCommandResult>;
+
+type TeardownBudget = { deadline: number; killGraceMs: number };
 
 function teardownOutcome(result: BoundedCommandResult): CommandOutcome {
   if (result.timedOut) return { exitCode: TIMEOUT_EXIT_CODE, timedOut: true };
@@ -408,12 +413,13 @@ function teardownOutcome(result: BoundedCommandResult): CommandOutcome {
 
 async function runTeardownStep(
   args: readonly string[],
-  budget: TeardownBudget
+  budget: TeardownBudget,
+  run: CommandRunner
 ): Promise<BoundedCommandResult> {
   if (Date.now() >= budget.deadline) {
     return { exitCode: TIMEOUT_EXIT_CODE, timedOut: true, stdout: '', stderr: '' };
   }
-  const result = await runBoundedCommand({
+  const result = await run({
     args,
     cwd: repoRoot,
     timeoutMs: Math.max(1, budget.deadline - Date.now()),
@@ -430,25 +436,31 @@ function containerIds(stdout: string): string[] {
     .filter(Boolean);
 }
 
-/** Remove the containers, network, and volume of one Compose project inside one deadline. */
-async function teardownProject(
+/**
+ * Remove the containers, network, and volume of one Compose project inside one deadline.
+ * List the project containers, force-remove their ids, then down the project.
+ */
+export async function runTeardownSequence(
   projectName: string,
-  timeoutMs: number,
-  killGraceMs: number
+  budget: { timeoutMs: number; killGraceMs: number },
+  run: CommandRunner
 ): Promise<CommandOutcome> {
   const commands = teardownProjectCommands(projectName);
-  const budget: TeardownBudget = { deadline: Date.now() + timeoutMs, killGraceMs };
+  const teardownBudget: TeardownBudget = {
+    deadline: Date.now() + budget.timeoutMs,
+    killGraceMs: budget.killGraceMs,
+  };
 
-  const list = await runTeardownStep(commands.listContainers, budget);
+  const list = await runTeardownStep(commands.listContainers, teardownBudget, run);
   if (isFailedStep(list)) return teardownOutcome(list);
 
   const ids = containerIds(list.stdout);
   if (ids.length > 0) {
-    const remove = await runTeardownStep(commands.removeContainers(ids), budget);
+    const remove = await runTeardownStep(commands.removeContainers(ids), teardownBudget, run);
     if (isFailedStep(remove)) return teardownOutcome(remove);
   }
 
-  return teardownOutcome(await runTeardownStep(commands.down, budget));
+  return teardownOutcome(await runTeardownStep(commands.down, teardownBudget, run));
 }
 
 function defaultDeps(): CodegenDeps {
@@ -467,39 +479,31 @@ function defaultDeps(): CodegenDeps {
       });
       return !result.timedOut && result.exitCode === 0;
     },
-    spawnContainer: async ({ projectName, timeoutMs, killGraceMs }) => {
-      const result = await runBoundedCommand({
+    spawnContainer: ({ projectName, timeoutMs, killGraceMs }) =>
+      runReportedCommand({
         args: containerRunCommand(projectName),
         cwd: repoRoot,
         timeoutMs,
         killGraceMs,
         env: { ...process.env, CONVEX_CODEGEN_IMAGE: image },
-      });
-      printCapturedOutput(result);
-      return { exitCode: result.exitCode, timedOut: result.timedOut };
-    },
+      }),
     teardownContainer: ({ projectName, timeoutMs, killGraceMs }) =>
-      teardownProject(projectName, timeoutMs, killGraceMs),
-    spawnTurboHost: async ({ timeoutMs, killGraceMs }) => {
-      const result = await runBoundedCommand({
+      runTeardownSequence(projectName, { timeoutMs, killGraceMs }, runBoundedCommand),
+    spawnTurboHost: ({ timeoutMs, killGraceMs }) =>
+      runReportedCommand({
         args: TURBO_HOST_CODEGEN_COMMAND,
         cwd: repoRoot,
         timeoutMs,
         killGraceMs,
-      });
-      printCapturedOutput(result);
-      return { exitCode: result.exitCode, timedOut: result.timedOut };
-    },
-    spawnConvexHost: async ({ timeoutMs, killGraceMs }) => {
+      }),
+    spawnConvexHost: ({ timeoutMs, killGraceMs }) => {
       applyConvexDevEnvDefaults();
-      const result = await runBoundedCommand({
+      return runReportedCommand({
         args: HOST_CODEGEN_COMMAND,
         cwd: backendDir,
         timeoutMs,
         killGraceMs,
       });
-      printCapturedOutput(result);
-      return { exitCode: result.exitCode, timedOut: result.timedOut };
     },
     warn: (message) => console.warn(message),
   };

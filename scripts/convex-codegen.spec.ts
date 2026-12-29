@@ -6,9 +6,11 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import {
+  type BoundedCommandResult,
   type CodegenDeps,
   type CodegenEnv,
   type CommandOutcome,
+  type CommandRunner,
   codegenImageTag,
   containerRunCommand,
   EXPLICIT_TIMEOUTS,
@@ -25,6 +27,7 @@ import {
   runCodegen,
   runHostCodegen,
   runStagedCodegen,
+  runTeardownSequence,
   type StepBudget,
   teardownProjectCommands,
   TIMEOUT_EXIT_CODE,
@@ -73,6 +76,12 @@ describe('resolveCodegenEntry', () => {
 
   it('dispatches on Docker and env when no flag is passed', () => {
     expect(resolveCodegenEntry(['bun', 'scripts/convex-codegen.ts'])).toBe('dispatch');
+  });
+
+  it('prefers --host over --staged', () => {
+    expect(resolveCodegenEntry(['bun', 'scripts/convex-codegen.ts', '--staged', '--host'])).toBe(
+      'host'
+    );
   });
 });
 
@@ -339,6 +348,17 @@ describe('runStagedCodegen', () => {
     expect(warnings).toEqual([]);
   });
 
+  it('honors CONVEX_CODEGEN_SKIP=1 when the staged query fails', async () => {
+    const { deps, calls, warnings } = fakeDeps({
+      env: { CONVEX_CODEGEN_SKIP: '1' },
+      stagedInputs: null,
+    });
+
+    expect(await runStagedCodegen(deps)).toBe(0);
+    expect(calls).toEqual(['staged']);
+    expect(warnings).toEqual([EXPECTED_SKIP_BY_ENV_WARNING]);
+  });
+
   it('runs the container path with the hook budget when codegen inputs are staged', async () => {
     const { deps, calls, warnings, budgets } = fakeDeps();
 
@@ -452,6 +472,28 @@ describe('runCodegen', () => {
     expect(await runCodegen(deps, EXPLICIT_OPTIONS)).toBe(124);
     expect(calls).toEqual(['probe', 'container', 'teardown']);
     expect(warnings).toEqual([EXPECTED_EXPLICIT_CONTAINER_TIMEOUT_WARNING]);
+  });
+
+  it('warns for a failed teardown after a container timeout and keeps the timeout status', async () => {
+    const explicit = fakeDeps({
+      containerOutcome: { exitCode: 143, timedOut: true },
+      teardownOutcome: { exitCode: 1, timedOut: false },
+    });
+    expect(await runCodegen(explicit.deps, EXPLICIT_OPTIONS)).toBe(124);
+    expect(explicit.warnings).toEqual([
+      EXPECTED_TEARDOWN_WARNING,
+      EXPECTED_EXPLICIT_CONTAINER_TIMEOUT_WARNING,
+    ]);
+
+    const hook = fakeDeps({
+      containerOutcome: { exitCode: 143, timedOut: true },
+      teardownOutcome: { exitCode: 1, timedOut: false },
+    });
+    expect(await runCodegen(hook.deps, HOOK_OPTIONS)).toBe(0);
+    expect(hook.warnings).toEqual([
+      EXPECTED_TEARDOWN_WARNING,
+      EXPECTED_HOOK_CONTAINER_TIMEOUT_WARNING,
+    ]);
   });
 
   it('bounds the Docker probe with the probe budget', async () => {
@@ -689,6 +731,106 @@ describe('readStagedCodegenInputs', () => {
 
     expect(await readStagedCodegenInputs(root)).toEqual(['services/backend/convex/sessions.ts']);
   });
+
+  it('returns null when the git query fails', async () => {
+    const nonRepo = mkdtempSync(join(tmpdir(), 'codegen-non-repo-'));
+    try {
+      expect(await readStagedCodegenInputs(nonRepo)).toBeNull();
+    } finally {
+      rmSync(nonRepo, { recursive: true, force: true });
+    }
+  });
+});
+
+const TEARDOWN_BUDGET = { timeoutMs: 15_000, killGraceMs: 1_000 };
+
+function fakeTeardownRunner(scripted: readonly Partial<BoundedCommandResult>[]) {
+  const calls: string[][] = [];
+  const run: CommandRunner = async (input) => {
+    calls.push([...input.args]);
+    const next = scripted[calls.length - 1];
+    if (!next) throw new Error(`unexpected teardown command: ${input.args.join(' ')}`);
+    return { exitCode: 0, timedOut: false, stdout: '', stderr: '', ...next };
+  };
+  return { run, calls };
+}
+
+describe('runTeardownSequence', () => {
+  const listCommand = [
+    'docker',
+    'ps',
+    '-aq',
+    '--filter',
+    `label=com.docker.compose.project=${PROJECT_NAME}`,
+  ];
+  const downCommand = [
+    'docker',
+    'compose',
+    '-p',
+    PROJECT_NAME,
+    'down',
+    '--volumes',
+    '--remove-orphans',
+  ];
+
+  it('force-removes the project containers then downs the project', async () => {
+    const { run, calls } = fakeTeardownRunner([{ stdout: 'aaa\nbbb\n' }, {}, {}]);
+
+    expect(await runTeardownSequence(PROJECT_NAME, TEARDOWN_BUDGET, run)).toEqual({
+      exitCode: 0,
+      timedOut: false,
+    });
+    expect(calls).toEqual([listCommand, ['docker', 'rm', '--force', 'aaa', 'bbb'], downCommand]);
+  });
+
+  it('downs the project without removal when no container exists', async () => {
+    const { run, calls } = fakeTeardownRunner([{ stdout: '' }, {}]);
+
+    expect(await runTeardownSequence(PROJECT_NAME, TEARDOWN_BUDGET, run)).toEqual({
+      exitCode: 0,
+      timedOut: false,
+    });
+    expect(calls).toEqual([listCommand, downCommand]);
+  });
+
+  it('stops and returns the exit code when the container list fails', async () => {
+    const { run, calls } = fakeTeardownRunner([{ exitCode: 3 }]);
+
+    expect(await runTeardownSequence(PROJECT_NAME, TEARDOWN_BUDGET, run)).toEqual({
+      exitCode: 3,
+      timedOut: false,
+    });
+    expect(calls).toEqual([listCommand]);
+  });
+
+  it('stops and returns the exit code when container removal fails', async () => {
+    const { run, calls } = fakeTeardownRunner([{ stdout: 'aaa\n' }, { exitCode: 7 }]);
+
+    expect(await runTeardownSequence(PROJECT_NAME, TEARDOWN_BUDGET, run)).toEqual({
+      exitCode: 7,
+      timedOut: false,
+    });
+    expect(calls).toEqual([listCommand, ['docker', 'rm', '--force', 'aaa']]);
+  });
+
+  it('reports timeout exit code 124 when a teardown command times out', async () => {
+    const { run, calls } = fakeTeardownRunner([{ stdout: '' }, { exitCode: 143, timedOut: true }]);
+
+    expect(await runTeardownSequence(PROJECT_NAME, TEARDOWN_BUDGET, run)).toEqual({
+      exitCode: 124,
+      timedOut: true,
+    });
+    expect(calls).toEqual([listCommand, downCommand]);
+  });
+
+  it('returns a timeout without running a command after the deadline', async () => {
+    const { run, calls } = fakeTeardownRunner([]);
+
+    expect(
+      await runTeardownSequence(PROJECT_NAME, { timeoutMs: 0, killGraceMs: 1_000 }, run)
+    ).toEqual({ exitCode: 124, timedOut: true });
+    expect(calls).toEqual([]);
+  });
 });
 
 function isProcessAlive(pid: number): boolean {
@@ -740,15 +882,16 @@ describe('runBoundedCommand', () => {
     expect(result.stdout).toContain('hello');
   });
 
-  it('returns the non-zero exit code', async () => {
+  it('returns the non-zero exit code and captures stderr', async () => {
     const result = await runBoundedCommand({
-      args: ['sh', '-c', 'exit 7'],
+      args: ['sh', '-c', 'echo boom >&2; exit 7'],
       cwd: tempDir,
       killGraceMs: 1_000,
     });
 
     expect(result.exitCode).toBe(7);
     expect(result.timedOut).toBe(false);
+    expect(result.stderr).toContain('boom');
   });
 
   it('returns 127 for a missing executable', async () => {

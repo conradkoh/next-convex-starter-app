@@ -49,6 +49,7 @@ describe('docker codegen recipe', () => {
     expect(install).toBeLessThan(servicesBackend);
     expect(install).toBeLessThan(scripts);
     expect(install).toBeLessThan(packagesShared);
+    expect(dockerfile).not.toContain('COPY . .');
   });
 
   it('uses the per-checkout image tag and marks the in-container flag', () => {
