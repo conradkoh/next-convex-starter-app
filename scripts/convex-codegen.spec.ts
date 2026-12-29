@@ -9,9 +9,11 @@ import {
   type BoundedCommandResult,
   type CodegenDeps,
   type CodegenEnv,
+  CODEGEN_BUILD_PROJECT,
   type CommandOutcome,
   type CommandRunner,
   codegenImageTag,
+  containerBuildCommand,
   containerRunCommand,
   EXPLICIT_TIMEOUTS,
   HOST_CODEGEN_COMMAND,
@@ -25,6 +27,7 @@ import {
   type RunCodegenOptions,
   runBoundedCommand,
   runCodegen,
+  runContainerSequence,
   runHostCodegen,
   runStagedCodegen,
   runTeardownSequence,
@@ -144,17 +147,31 @@ describe('resolveCodegenMode', () => {
 });
 
 describe('codegen commands', () => {
-  it('builds the container run command for one per-run project', () => {
-    expect(containerRunCommand('convex-codegen-abcd1234')).toEqual([
+  it('builds the codegen image in the fixed build project', () => {
+    expect(CODEGEN_BUILD_PROJECT).toBe('convex-codegen-build');
+    expect(containerBuildCommand()).toEqual([
+      'docker',
+      'compose',
+      '-p',
+      'convex-codegen-build',
+      'build',
+      'codegen',
+    ]);
+  });
+
+  it('runs codegen in one per-run project without rebuilding the image', () => {
+    const command = containerRunCommand('convex-codegen-abcd1234');
+
+    expect(command).toEqual([
       'docker',
       'compose',
       '-p',
       'convex-codegen-abcd1234',
       'run',
       '--rm',
-      '--build',
       'codegen',
     ]);
+    expect(command).not.toContain('--build');
   });
 
   it('builds the label-filtered teardown commands without image removal', () => {
@@ -830,6 +847,93 @@ describe('runTeardownSequence', () => {
       await runTeardownSequence(PROJECT_NAME, { timeoutMs: 0, killGraceMs: 1_000 }, run)
     ).toEqual({ exitCode: 124, timedOut: true });
     expect(calls).toEqual([]);
+  });
+});
+
+function fakeContainerRunner(scripted: readonly Partial<BoundedCommandResult>[]) {
+  const calls: { args: string[]; timeoutMs?: number; killGraceMs: number }[] = [];
+  const run: CommandRunner = async (input) => {
+    calls.push({
+      args: [...input.args],
+      timeoutMs: input.timeoutMs,
+      killGraceMs: input.killGraceMs,
+    });
+    const next = scripted[calls.length - 1];
+    if (!next) throw new Error(`unexpected container command: ${input.args.join(' ')}`);
+    return { exitCode: 0, timedOut: false, stdout: '', stderr: '', ...next };
+  };
+  return { run, calls };
+}
+
+describe('runContainerSequence', () => {
+  const buildCommand = ['docker', 'compose', '-p', 'convex-codegen-build', 'build', 'codegen'];
+  const runCommand = ['docker', 'compose', '-p', PROJECT_NAME, 'run', '--rm', 'codegen'];
+  const containerBudget = {
+    timeoutMs: HOOK_TIMEOUTS.containerMs,
+    killGraceMs: HOOK_TIMEOUTS.killGraceMs,
+  };
+
+  it('builds the image then runs codegen in the per-run project', async () => {
+    const { run, calls } = fakeContainerRunner([{}, {}]);
+
+    expect(await runContainerSequence(PROJECT_NAME, containerBudget, run)).toEqual({
+      exitCode: 0,
+      timedOut: false,
+    });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand, runCommand]);
+    expect(calls[0]?.timeoutMs).toBeLessThanOrEqual(HOOK_TIMEOUTS.containerMs);
+    expect(calls[1]?.timeoutMs).toBeLessThanOrEqual(HOOK_TIMEOUTS.containerMs);
+    expect(calls[0]?.killGraceMs).toBe(HOOK_TIMEOUTS.killGraceMs);
+    expect(calls[1]?.killGraceMs).toBe(HOOK_TIMEOUTS.killGraceMs);
+  });
+
+  it('returns the build timeout without running the codegen container', async () => {
+    const { run, calls } = fakeContainerRunner([{ exitCode: 143, timedOut: true }]);
+
+    expect(await runContainerSequence(PROJECT_NAME, containerBudget, run)).toEqual({
+      exitCode: 124,
+      timedOut: true,
+    });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand]);
+  });
+
+  it('returns the build failure exit code without running the codegen container', async () => {
+    const { run, calls } = fakeContainerRunner([{ exitCode: 5, timedOut: false }]);
+
+    expect(await runContainerSequence(PROJECT_NAME, containerBudget, run)).toEqual({
+      exitCode: 5,
+      timedOut: false,
+    });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand]);
+  });
+
+  it('returns the run timeout after both commands', async () => {
+    const { run, calls } = fakeContainerRunner([{}, { exitCode: 143, timedOut: true }]);
+
+    expect(await runContainerSequence(PROJECT_NAME, containerBudget, run)).toEqual({
+      exitCode: 124,
+      timedOut: true,
+    });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand, runCommand]);
+  });
+
+  it('returns the codegen exit code after both commands', async () => {
+    const { run, calls } = fakeContainerRunner([{}, { exitCode: 7, timedOut: false }]);
+
+    expect(await runContainerSequence(PROJECT_NAME, containerBudget, run)).toEqual({
+      exitCode: 7,
+      timedOut: false,
+    });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand, runCommand]);
+  });
+
+  it('stops after the build when the shared deadline has passed', async () => {
+    const { run, calls } = fakeContainerRunner([{}]);
+
+    expect(
+      await runContainerSequence(PROJECT_NAME, { timeoutMs: 0, killGraceMs: 1_000 }, run)
+    ).toEqual({ exitCode: 124, timedOut: true });
+    expect(calls.map((call) => call.args)).toEqual([buildCommand]);
   });
 });
 

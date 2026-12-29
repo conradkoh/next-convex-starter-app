@@ -6,7 +6,7 @@
 
 The codegen command runs one of three paths:
 
-1. **Container**: `docker info` succeeds. The command runs `docker compose -p convex-codegen-<id> run --rm --build codegen` from the repository root. It then tears down that Compose project.
+1. **Container**: `docker info` succeeds. The command builds the image with `docker compose -p convex-codegen-build build codegen`, runs `docker compose -p convex-codegen-<id> run --rm codegen` from the repository root, then tears down that per-run Compose project.
 2. **Host**: Docker is unreachable and a deployment selection exists. The command runs the turbo backend codegen task on the host.
 3. **Skip**: Docker is unreachable and no deployment selection exists. The command prints one warning line and exits 0 so the commit continues.
 
@@ -36,13 +36,15 @@ The Convex CLI selects a deployment from one of these inputs:
 
 ## Isolation and image reuse
 
-Each container run owns one Compose project named `convex-codegen-<8 hex chars>`. The project owns the backend container, the one-off codegen container, its network, and its `convex-data` volume. Two concurrent runs never share a container or a volume. Teardown removes the project resources after each run.
+Each container run owns one per-run Compose project named `convex-codegen-<8 hex chars>`. The project owns the backend container, the one-off codegen container, its network, and its `convex-data` volume. Two concurrent runs never share a container or a volume. Teardown removes the per-run project resources after each run.
+
+The image build uses one separate fixed Compose project named `convex-codegen-build`. That project labels only the built image. It creates no containers, networks, or volumes, and teardown never targets it.
 
 The codegen image has the tag `next-convex-codegen:<12 hex chars>`. The tag comes from the absolute checkout path, so each checkout keeps its own cache and never retags the image of another checkout. Teardown keeps the image.
 
-`docker/codegen.Dockerfile` copies the workspace manifests first and runs `pnpm install` in a separate layer. It copies the runtime source after the install layer. The automatic path always passes `--build`. A warm run reuses the cached install layer and copies only the source layer. A change outside the copied files keeps every image layer identical.
+`docker/codegen.Dockerfile` copies the workspace manifests first and runs `pnpm install` in a separate layer. It copies the runtime source after the install layer. The container path builds the image before each run. A warm run reuses the cached install layer and copies only the source layer. A change outside the copied files keeps every image layer identical.
 
-Docker Compose records the Compose project name in the image configuration of each build. Each run uses a new project name, so the image ID changes on each run and the previous image configuration becomes a dangling image. The image layers and the `next-convex-codegen:<checkout-key>` tag stay the same.
+Docker Compose records the Compose project name in the image configuration of each build. The fixed build project keeps that name constant, so a rebuild with unchanged copied inputs keeps the same image ID. A rebuild produces no new dangling image. The image layers and the `next-convex-codegen:<checkout-key>` tag stay the same.
 
 A first run on a new checkout builds the install layer from scratch. This cold build can take longer than the hook budget. Run `pnpm codegen` once after you clone or after the lockfile changes.
 
@@ -80,7 +82,7 @@ The manual command uses the default Compose project name and the default image t
 
 The codegen container writes `services/backend/convex/_generated/` to the host working tree. It does not publish backend ports to the host.
 
-The image copies the repository at build time. Use `--build` after you change `convex/` inputs or package manifests. The automatic path always passes `--build`.
+The image copies the repository at build time. Use `--build` after you change `convex/` inputs or package manifests. The automatic path builds the image in `convex-codegen-build` before each run.
 
 ## Clean up
 
@@ -108,7 +110,7 @@ docker compose -p <project> down --volumes --remove-orphans
 
 To remove the cached codegen image for one checkout, run `docker image rm next-convex-codegen:<checkout-key>`.
 
-Each run leaves one dangling image configuration that shares all layers with the tagged image. To remove all dangling images on the machine, run `docker image prune`.
+The container path leaves no new dangling image. Leftover images can remain from earlier runs or from a manual `docker compose run --rm --build` run. To remove all dangling images on the machine, run `docker image prune`.
 
 ## CI staleness check
 

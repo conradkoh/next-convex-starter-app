@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 /**
- * Convex codegen entry for `pnpm codegen` and the pre-commit hook, plus the `--host`
+ * Convex codegen entry for `pnpm codegen`, the pre-commit hook, and CI, plus the `--host`
  * entry that the turbo `codegen` task runs.
  *
  * Dispatch order:
- * 1. Docker daemon reachable: run the compose `codegen` recipe from the repository root
- *    in a per-run Compose project, then tear down that project.
+ * 1. Docker daemon reachable: build the codegen image in the fixed Compose project
+ *    `convex-codegen-build`, run the compose `codegen` recipe from the repository root in a
+ *    per-run Compose project, then tear down that per-run project.
  * 2. Docker unreachable and a Convex deployment selection exists: run the turbo host path.
  * 3. Neither available: print one warning line and exit 0 so the commit continues.
  *
@@ -110,9 +111,17 @@ export function resolveCodegenEntry(argv: readonly string[]): CodegenEntry {
   return 'dispatch';
 }
 
-/** Compose run command for one per-run project. `--build` keeps the image in sync with the source. */
+/** Fixed Compose project used only for `docker compose build`. Keeps the image config label stable. */
+export const CODEGEN_BUILD_PROJECT = 'convex-codegen-build';
+
+/** Build the codegen image into the per-checkout tag with one fixed Compose project. */
+export function containerBuildCommand(): string[] {
+  return ['docker', 'compose', '-p', CODEGEN_BUILD_PROJECT, 'build', 'codegen'];
+}
+
+/** Run codegen in one per-run Compose project using the image the build step produced. */
 export function containerRunCommand(projectName: string): string[] {
-  return ['docker', 'compose', '-p', projectName, 'run', '--rm', '--build', 'codegen'];
+  return ['docker', 'compose', '-p', projectName, 'run', '--rm', 'codegen'];
 }
 
 /** Docker label filter that selects the containers of one Compose project. */
@@ -406,7 +415,7 @@ export type CommandRunner = (input: BoundedCommandInput) => Promise<BoundedComma
 
 type TeardownBudget = { deadline: number; killGraceMs: number };
 
-function teardownOutcome(result: BoundedCommandResult): CommandOutcome {
+function commandOutcome(result: BoundedCommandResult): CommandOutcome {
   if (result.timedOut) return { exitCode: TIMEOUT_EXIT_CODE, timedOut: true };
   return { exitCode: result.exitCode, timedOut: false };
 }
@@ -452,15 +461,45 @@ export async function runTeardownSequence(
   };
 
   const list = await runTeardownStep(commands.listContainers, teardownBudget, run);
-  if (isFailedStep(list)) return teardownOutcome(list);
+  if (isFailedStep(list)) return commandOutcome(list);
 
   const ids = containerIds(list.stdout);
   if (ids.length > 0) {
     const remove = await runTeardownStep(commands.removeContainers(ids), teardownBudget, run);
-    if (isFailedStep(remove)) return teardownOutcome(remove);
+    if (isFailedStep(remove)) return commandOutcome(remove);
   }
 
-  return teardownOutcome(await runTeardownStep(commands.down, teardownBudget, run));
+  return commandOutcome(await runTeardownStep(commands.down, teardownBudget, run));
+}
+
+/**
+ * Build the codegen image in the fixed build project, then run codegen in the per-run project.
+ * Both steps share one deadline. A build failure or timeout returns without starting a container.
+ */
+export async function runContainerSequence(
+  projectName: string,
+  budget: { timeoutMs: number; killGraceMs: number },
+  run: CommandRunner
+): Promise<CommandOutcome> {
+  const deadline = Date.now() + budget.timeoutMs;
+  const build = await run({
+    args: containerBuildCommand(),
+    cwd: repoRoot,
+    timeoutMs: Math.max(1, deadline - Date.now()),
+    killGraceMs: budget.killGraceMs,
+  });
+  printCapturedOutput(build);
+  if (isFailedStep(build)) return commandOutcome(build);
+
+  if (Date.now() >= deadline) return { exitCode: TIMEOUT_EXIT_CODE, timedOut: true };
+  const result = await run({
+    args: containerRunCommand(projectName),
+    cwd: repoRoot,
+    timeoutMs: Math.max(1, deadline - Date.now()),
+    killGraceMs: budget.killGraceMs,
+  });
+  printCapturedOutput(result);
+  return commandOutcome(result);
 }
 
 function defaultDeps(): CodegenDeps {
@@ -480,13 +519,9 @@ function defaultDeps(): CodegenDeps {
       return !result.timedOut && result.exitCode === 0;
     },
     spawnContainer: ({ projectName, timeoutMs, killGraceMs }) =>
-      runReportedCommand({
-        args: containerRunCommand(projectName),
-        cwd: repoRoot,
-        timeoutMs,
-        killGraceMs,
-        env: { ...process.env, CONVEX_CODEGEN_IMAGE: image },
-      }),
+      runContainerSequence(projectName, { timeoutMs, killGraceMs }, (input) =>
+        runBoundedCommand({ ...input, env: { ...process.env, CONVEX_CODEGEN_IMAGE: image } })
+      ),
     teardownContainer: ({ projectName, timeoutMs, killGraceMs }) =>
       runTeardownSequence(projectName, { timeoutMs, killGraceMs }, runBoundedCommand),
     spawnTurboHost: ({ timeoutMs, killGraceMs }) =>
