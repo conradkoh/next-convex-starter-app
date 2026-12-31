@@ -52,6 +52,11 @@ describe('commented Vercel frontend jobs in deploy-prod.yml', () => {
     expect(tokens).not.toContain('.vercel/output');
   });
 
+  it('uploads the deploy as one tgz archive to stay under the upload request cap', () => {
+    const tokens = runTokens('pnpm exec vercel deploy', 2);
+    expect(tokens).toContain('--archive=tgz');
+  });
+
   it('waits for deploy_backend before deploying the frontend', () => {
     // The workflow input above the jobs carries the same name, so require the
     // job-level `needs:` line to follow the job key.
