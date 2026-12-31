@@ -301,7 +301,9 @@ jobs:
   #         git config user.email "$VERCEL_USER_EMAIL"
   #         HUSKY=0 git commit --amend --no-edit --author="${author_name} <${VERCEL_USER_EMAIL}>"
   #
+  #     # `--archive=tgz` uploads one tarball, so the deploy stays under the
+  #     # free-plan `api-upload-free` cap (more than 5000 upload requests per day).
   #     - name: Deploy Vercel production artifacts
   #       run: >-
-  #         pnpm exec vercel deploy --prebuilt --prod --yes --non-interactive
+  #         pnpm exec vercel deploy --prebuilt --prod --yes --non-interactive --archive=tgz
   #         --project "$VERCEL_PROJECT_ID"
