@@ -18,24 +18,24 @@ function stripCommentPrefix(line: string): string {
   return line.replace(/^\s*#\s?/, '');
 }
 
-function nodeVersionEntries(): { file: string; version: string }[] {
+type WorkflowVersionEntry = { file: string; version: string };
+
+function versionEntries(pattern: RegExp): WorkflowVersionEntry[] {
   return workflowFiles.flatMap((file) => {
     const text = readFileSync(join(workflowsDir, file), 'utf8');
     return text.split('\n').flatMap((line) => {
-      const match = stripCommentPrefix(line).match(/^\s*node-version:\s*['"]?([^'"\s#]+)/);
+      const match = stripCommentPrefix(line).match(pattern);
       return match ? [{ file, version: match[1] }] : [];
     });
   });
 }
 
-function vercelNodeVersionEntries(): { file: string; version: string }[] {
-  return workflowFiles.flatMap((file) => {
-    const text = readFileSync(join(workflowsDir, file), 'utf8');
-    return text.split('\n').flatMap((line) => {
-      const match = stripCommentPrefix(line).match(/^\s*nodeVersion:\s*['"]?([^'"\s#]+)/);
-      return match ? [{ file, version: match[1] }] : [];
-    });
-  });
+function nodeVersionEntries(): WorkflowVersionEntry[] {
+  return versionEntries(/^\s*node-version:\s*['"]?([^'"\s#]+)/);
+}
+
+function vercelNodeVersionEntries(): WorkflowVersionEntry[] {
+  return versionEntries(/^\s*nodeVersion:\s*['"]?([^'"\s#]+)/);
 }
 
 describe('workflow Node version', () => {
